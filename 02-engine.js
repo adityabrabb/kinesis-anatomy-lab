@@ -23,7 +23,15 @@ renderer.setClearColor(0x0d0d0f, 1);
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.42;
+scene.environmentIntensity = 0.62;
+// studio backdrop: a soft pool of light behind the specimen, falling off to near-black
+{
+  const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
+  const g = x.createRadialGradient(256, 210, 10, 256, 260, 380);
+  g.addColorStop(0, '#2a2b31'); g.addColorStop(0.45, '#17171b'); g.addColorStop(1, '#09090b');
+  x.fillStyle = g; x.fillRect(0, 0, 512, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scene.background = t;
+}
 
 const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 60);
 camera.position.set(1.05, 1.32, 3.7);
@@ -47,11 +55,74 @@ const rimLight = new THREE.DirectionalLight(0xffffff, 0.85); rimLight.position.s
 
 const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labels') });
 
-// floor: polar grid (a measuring stage, 10 cm rings)
+// floor: polar grid (a measuring stage, 10 cm rings) and a soft contact shadow under the feet
 {
   const grid = new THREE.PolarGridHelper(1.2, 12, 12, 64, 0x2a2a30, 0x1d1d22);
   grid.position.y = -0.001; scene.add(grid);
+  const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
+  const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
+  g.addColorStop(0, 'rgba(0,0,0,0.75)'); g.addColorStop(0.4, 'rgba(0,0,0,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
+  sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.0005, 0.02); sh.renderOrder = -1; sh.userData.noAO = true; scene.add(sh);
 }
+
+// ─── Post: ambient occlusion (contact shadow in every groove), then tone mapping ─
+// The AO pre-pass sees only solid tissue: ghosted (non depth-writing) meshes and overlays are hidden from it,
+// and it honours the section plane so cut faces are shaded as solid caps.
+// AO runs at CSS-pixel resolution (not device pixels), and it is only recomputed when the
+// camera or the geometry changes; a still frame reuses the last result and only pays for the blend.
+// No composer: the scene renders straight to the multisampled canvas, then the AO multiplies over it.
+// (A composer's copies through multisampled float targets cost more than the AO itself on integrated GPUs.)
+class TissueAOPass extends GTAOPass {
+  compute(renderer) {   // depth + normals pre-pass → GTAO → Poisson denoise, into the pass's own targets
+    if (!this.enabled || !(this.cameraMoved() || this.dirty)) return;
+    this.dirty = false;
+    const bg = this.scene.background; this.scene.background = null;   // the override material would turn the backdrop into a solid quad
+    this.overrideVisibility();
+    this.renderOverride(renderer, this.normalMaterial, this.normalRenderTarget, 0x7777ff, 1.0);
+    this.restoreVisibility();
+    this.scene.background = bg;
+    const g = this.gtaoMaterial.uniforms, c = this.camera;
+    g.cameraNear.value = c.near; g.cameraFar.value = c.far;
+    g.cameraProjectionMatrix.value.copy(c.projectionMatrix); g.cameraProjectionMatrixInverse.value.copy(c.projectionMatrixInverse); g.cameraWorldMatrix.value.copy(c.matrixWorld);
+    this.renderPass(renderer, this.gtaoMaterial, this.gtaoRenderTarget, 0xffffff, 1.0);
+    this.pdMaterial.uniforms.cameraProjectionMatrixInverse.value.copy(c.projectionMatrixInverse);
+    this.renderPass(renderer, this.pdMaterial, this.pdRenderTarget, 0xffffff, 1.0);
+  }
+  blendToScreen(renderer) {
+    if (!this.enabled) return;
+    this.blendMaterial.uniforms.intensity.value = this.blendIntensity; this.blendMaterial.uniforms.tDiffuse.value = this.pdRenderTarget.texture;
+    this.renderPass(renderer, this.blendMaterial, null);
+  }
+  constructor(...a) { super(...a); this.dirty = true; this._camSig = new Float32Array(32); }
+  setSize(w, h) { const k = 1 / Math.max(1, renderer.getPixelRatio()); super.setSize(Math.ceil(w * k), Math.ceil(h * k)); this.dirty = true; }
+  overrideVisibility() {
+    const cache = this._visibilityCache;
+    this.scene.traverse(o => {
+      cache.set(o, o.visible);
+      if (o.isPoints || o.isLine || o.isSprite || o.userData.noAO) { o.visible = false; return; }
+      if (o.isMesh) {
+        const m = o.material;   // override materials ignore material.visible: hide pick proxies, ghosts and overlays by hand
+        if (!m || !m.visible || !m.colorWrite || m.isMeshBasicMaterial || m.isShaderMaterial || m.wireframe || !m.depthWrite || m.opacity < 0.5) o.visible = false;
+      }
+    });
+  }
+  cameraMoved() {
+    const a = this.camera.matrixWorld.elements, b = this.camera.projectionMatrix.elements, s = this._camSig; let moved = false;
+    for (let i = 0; i < 16; i++) {
+      if (Math.abs(s[i] - a[i]) > 1e-6 || Math.abs(s[16 + i] - b[i]) > 1e-6) moved = true;
+      s[i] = a[i]; s[16 + i] = b[i];
+    }
+    return moved;
+  }
+}
+const aoPass = new TissueAOPass(scene, camera, 1, 1);
+aoPass.normalMaterial.clippingPlanes = null;   // set once CLIP exists (below)
+aoPass.normalMaterial.side = THREE.DoubleSide;
+aoPass.updateGtaoMaterial({ radius: 0.028, distanceExponent: 1.6, thickness: 0.35, scale: 1.0, samples: 8 });
+aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
+aoPass.blendIntensity = 0.7;
 
 // ─── 2.2 Tissue material: clipping + filled cross-section caps + rim light ─
 // A mesh cut by the section plane shows its back faces through the cut; the shader paints
@@ -60,26 +131,30 @@ const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labe
 const CAP_ON = { value: 0 };
 const clipPlane = new THREE.Plane(V(0, -1, 0), 1000);   // parked far away until a section is cut
 const CLIP = [clipPlane];
+aoPass.normalMaterial.clippingPlanes = CLIP;
+// surf: surface micro-detail. 1 = fibres running along the structure (muscle, tendon, nerve), 2 = porous bone, 3 = skin.
+// coat: wet clearcoat over living tissue; sheen: the velvet scatter of skin.
 const TISSUE = {
-  bone:    { color: 0xe6dcc3, cap: 0xf3ead6, rough: 0.55 },
+  bone:    { color: 0xe3d6b8, cap: 0xf3ead6, rough: 0.62, surf: 2, coat: 0.12 },
   marrowY: { color: 0xd9a743, cap: 0xe4b64f, rough: 0.8, inner: true },
   spongy:  { color: 0xbd5a4c, cap: 0xb9533f, rough: 0.9, pattern: 3, inner: true },
-  disc:    { color: 0x9cc3d3, cap: 0xd4e6ee, rough: 0.45 },
-  cart:    { color: 0xa9cbd6, cap: 0xcfe2ea, rough: 0.4 },
-  tooth:   { color: 0xf4efe3, cap: 0xfbf7ee, rough: 0.3 },
+  disc:    { color: 0x9cc3d3, cap: 0xd4e6ee, rough: 0.4, coat: 0.5 },
+  cart:    { color: 0xb4d0d8, cap: 0xcfe2ea, rough: 0.34, coat: 0.6 },
+  tooth:   { color: 0xf4efe3, cap: 0xfbf7ee, rough: 0.25, coat: 0.6 },
   dark:    { color: 0x26201c, cap: 0x26201c, rough: 0.9 },
-  muscle:  { color: 0xffffff, cap: 0x8e2523, rough: 0.52, pattern: 1, vc: true },
-  nerve:   { color: 0xf0bf2e, cap: 0xf5d572, rough: 0.42, pattern: 2 },
-  artery:  { color: 0xd8302b, cap: 0xe46a52, rough: 0.38 },
-  vein:    { color: 0x3463d0, cap: 0x6a8fe4, rough: 0.42 },
-  heart:   { color: 0xa3262c, cap: 0x7f1d22, rough: 0.5, pattern: 1 },
-  brain:   { color: 0xe3b6ac, cap: 0xcf9f95, rough: 0.6, pattern: 2 },
-  skin:    { color: 0xe7b293, cap: 0xefd27c, rough: 0.68, rim: 0.6, rimColor: 0xffd9c2 },
+  muscle:  { color: 0xffffff, cap: 0x8e2523, rough: 0.5, pattern: 1, vc: true, surf: 1, fib: 0.0042, coat: 0.55 },
+  nerve:   { color: 0xeab83a, cap: 0xf5d572, rough: 0.45, pattern: 2, surf: 1, fib: 0.0016, coat: 0.35 },
+  artery:  { color: 0xc8282a, cap: 0xe46a52, rough: 0.34, coat: 0.7 },
+  vein:    { color: 0x2f56b8, cap: 0x6a8fe4, rough: 0.36, coat: 0.7 },
+  heart:   { color: 0x9a2228, cap: 0x7f1d22, rough: 0.48, pattern: 1, coat: 0.6 },
+  brain:   { color: 0xe3b6ac, cap: 0xcf9f95, rough: 0.6, pattern: 2, coat: 0.3 },
+  skin:    { color: 0xe2a98a, cap: 0xefd27c, rough: 0.6, rim: 0.45, rimColor: 0xffc9ad, surf: 3, sheen: 0.7 },
 };
-const SHADER_KEY = 'kinesis-tissue-1';
+const SHADER_KEY = 'kinesis-tissue-2';
 function tissueMaterial(t) {
+  // standard PBR (a clearcoat layer doubled the shading cost); wet tissue gets a lower roughness instead
   const m = new THREE.MeshStandardMaterial({
-    color: t.color, roughness: t.rough ?? 0.6, metalness: 0, vertexColors: !!t.vc,
+    color: t.color, roughness: (t.rough ?? 0.6) - (t.coat || 0) * 0.16, metalness: 0, vertexColors: !!t.vc,
     side: THREE.DoubleSide, clippingPlanes: CLIP,
   });
   const cap = new THREE.Color(t.cap ?? t.color);
@@ -91,15 +166,29 @@ function tissueMaterial(t) {
     sh.uniforms.uPattern = { value: t.pattern || 0 };
     sh.uniforms.uRim = { value: t.rim || 0 };
     sh.uniforms.uRimColor = { value: rimColor };
+    sh.uniforms.uSurf = { value: t.surf || 0 };
+    sh.uniforms.uFib = { value: t.fib || 0.002 };
     m.userData.shader = sh;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute vec4 fib;\nvarying vec4 vFib;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec3 vWPos;
-uniform vec3 uCap; uniform float uCapOn; uniform float uPattern; uniform float uRim; uniform vec3 uRimColor;
+varying vec3 vWPos; varying vec4 vFib;
+uniform vec3 uCap; uniform float uCapOn; uniform float uPattern; uniform float uRim; uniform vec3 uRimColor; uniform float uSurf; uniform float uFib;
 vec3 kHash(vec3 p) { p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6))); return fract(sin(p) * 43758.5453); }
+float kH1(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }   // cheap arithmetic hash
+float kNoise(vec3 p) {   // value noise
+  vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  float a = kH1(i), b = kH1(i + vec3(1, 0, 0)), c = kH1(i + vec3(0, 1, 0)), d = kH1(i + vec3(1, 1, 0));
+  float e = kH1(i + vec3(0, 0, 1)), g = kH1(i + vec3(1, 0, 1)), h = kH1(i + vec3(0, 1, 1)), k = kH1(i + vec3(1, 1, 1));
+  return mix(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(mix(e, g, f.x), mix(h, k, f.x), f.y), f.z);
+}
+vec3 kBump(vec3 pos, vec3 n, float hgt) {   // perturb the normal by a height field, using screen-space derivatives
+  vec3 sx = dFdx(pos), sy = dFdy(pos), r1 = cross(sy, n), r2 = cross(n, sx);
+  float det = dot(sx, r1); vec3 grad = sign(det) * (dFdx(hgt) * r1 + dFdy(hgt) * r2);
+  return normalize(abs(det) * n - grad);
+}
 float kCell(vec3 p) {
   vec3 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
   for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) {
@@ -108,6 +197,36 @@ float kCell(vec3 p) {
   }
   return sqrt(d2) - sqrt(d1);
 }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+// surface micro-detail: a height field kH (metres) for the bump, and albedo shading that follows it
+float kH = 0.0;
+if (uSurf > 0.5 && uSurf < 1.5) {
+  // fibres: vFib = (distance along the structure, cos, sin of the angle around it, bundles around)
+  bool hasFib = dot(vFib.yz, vFib.yz) > 0.25;   // meshes built without the attribute read (0,0,0,1)
+  vec2 cs = hasFib ? vFib.yz : vec2(1.0, 0.0); float cl = max(dot(cs, cs), 1e-4);
+  float th = atan(cs.y, cs.x), N = max(vFib.w, 1.0);
+  float wob = kNoise(vec3(vFib.x * 38.0, cs * 2.2));   // bundles wander and vary in width along the belly
+  float s = th / 6.2831853 * N + 0.9 * wob;
+  float dthx = (cs.x * dFdx(cs.y) - cs.y * dFdx(cs.x)) / cl, dthy = (cs.x * dFdy(cs.y) - cs.y * dFdy(cs.x)) / cl;
+  float fw = (abs(dthx) + abs(dthy)) * N / 6.2831853;
+  float amp = hasFib ? 1.0 - smoothstep(0.25, 0.7, fw) : 0.0;
+  float u = fract(s) * 2.0 - 1.0;
+  float bundle = sqrt(max(0.0, 1.0 - u * u));          // rounded fascicle, narrow groove between
+  float tend = smoothstep(0.42, 0.62, diffuseColor.g);   // pale vertex colour = tendon
+  kH = bundle * amp * uFib * 0.22;
+  float groove = smoothstep(0.0, 0.45, bundle);
+  diffuseColor.rgb *= mix(1.0, mix(mix(0.7, 1.03, groove), mix(0.9, 1.02, groove), tend), amp);
+  diffuseColor.rgb *= mix(0.9, 1.05, wob);              // slow tonal drift
+} else if (uSurf > 1.5 && uSurf < 2.5) {
+  float p = kNoise(vWPos * 420.0);
+  kH = p * 0.00012;
+  diffuseColor.rgb *= mix(0.94, 1.02, p);
+} else if (uSurf > 2.5) {
+  float p = kNoise(vWPos * 1800.0);
+  kH = p * 0.00004;
+}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+if (uSurf > 0.5) normal = kBump(-vViewPosition, normal, kH);`)
       .replace('#include <opaque_fragment>', `if (uRim > 0.0) {
   float fr = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 2.2);
   outgoingLight += uRimColor * fr * uRim;
@@ -128,7 +247,7 @@ if (uCapOn > 0.5 && !gl_FrontFacing) {
 }
 
 // ─── 2.3 Geometry kit ─────────────────────────────────────────────────────
-function prep(g) { let n = g.index ? g.toNonIndexed() : g; if (n.attributes.uv) n.deleteAttribute('uv'); if (n.attributes.uv1) n.deleteAttribute('uv1'); return n; }
+function prep(g) { let n = g.index ? g.toNonIndexed() : g; if (n.attributes.uv) n.deleteAttribute('uv'); if (n.attributes.uv1) n.deleteAttribute('uv1'); if (n.attributes.fib) n.deleteAttribute('fib'); return n; }
 function merge(list) { const gs = list.filter(Boolean).map(prep); return gs.length === 1 ? gs[0] : mergeGeometries(gs, false); }
 function ell(rx, ry, rz, c, seg = 14) { const g = new THREE.SphereGeometry(1, seg, Math.max(8, Math.round(seg * 0.7))); g.scale(rx, ry, rz); g.translate(c.x, c.y, c.z); return g; }
 function orientTo(g, a, b) {
@@ -169,6 +288,7 @@ function makeSweepGeometry(S, R, hollow, colorAt) {
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
   geo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(nv * 3), 3).setUsage(THREE.DynamicDrawUsage));
+  geo.setAttribute('fib', new THREE.BufferAttribute(new Float32Array(nv * 4), 4).setUsage(THREE.DynamicDrawUsage));   // fibre coordinates for the tissue shader
   const idx = [], ri = (L, i, j) => L * rings * R + i * R + (((j % R) + R) % R);
   for (let i = 0; i < S; i++) for (let j = 0; j < R; j++) {
     idx.push(ri(0, i, j), ri(0, i, j + 1), ri(0, i + 1, j), ri(0, i + 1, j), ri(0, i, j + 1), ri(0, i + 1, j + 1));
@@ -195,9 +315,11 @@ function makeSweepGeometry(S, R, hollow, colorAt) {
   }
   return geo;
 }
-function sweepFill(geo, curve, S, R, profile, refAt, hollow) {
-  const pos = geo.attributes.position.array, rings = S + 1, L = curve.getLength();
-  let hasPrev = false; const prevN = V();
+function sweepFill(geo, curve, S, R, profile, refAt, hollow, girth = 1) {
+  const pos = geo.attributes.position.array, fib = geo.attributes.fib.array, rings = S + 1, L = curve.getLength();
+  const ud = geo.userData, frames = ud.frames || (ud.frames = new Float32Array(rings * 14));   // per ring: centre, n, b, t, rx, rz
+  const wrap = ud.wrap, fat = GIRTH.fat * (ud.fatK || 1);   // skin shrink-wrap: per-vertex radius scale over the tissue beneath, plus fat
+  let hasPrev = false, rMax = 0; const prevN = V();
   for (let i = 0; i <= S; i++) {
     const t = i / S;
     curve.getPointAt(t, _p); curve.getTangentAt(t, _t).normalize();
@@ -209,17 +331,36 @@ function sweepFill(geo, curve, S, R, profile, refAt, hollow) {
     }
     _n.normalize(); prevN.copy(_n); hasPrev = true;
     _b.crossVectors(_t, _n);
-    const pr = profile(t, t * L, L);
+    const pr = profile(t, t * L, L), rx = pr[0] * girth, rz = pr[1] * girth;
+    rMax = Math.max(rMax, (rx + rz) / 2);
     _c.copy(_p).addScaledVector(_n, pr[2] || 0).addScaledVector(_b, pr[3] || 0);
+    frames.set([_c.x, _c.y, _c.z, _n.x, _n.y, _n.z, _b.x, _b.y, _b.z, _t.x, _t.y, _t.z, rx, rz], i * 14);
     for (let j = 0; j < R; j++) {
       const th = (j / R) * Math.PI * 2, cs = Math.cos(th), sn = Math.sin(th);
-      const ox = _n.x * cs * pr[0] + _b.x * sn * pr[1], oy = _n.y * cs * pr[0] + _b.y * sn * pr[1], oz = _n.z * cs * pr[0] + _b.z * sn * pr[1];
-      const k = (i * R + j) * 3;
+      let kx = rx, kz = rz;
+      if (wrap) {
+        const w = wrap[i * R + j];
+        if (w > 0) {   // hug the tissue (plus fat), but keep 15% of the drawn fullness where the tissue sits deeper
+          const base = w * GIRTH.muscle + fat / ((rx + rz) / 2), k = Math.max(base, 0.15 + 0.85 * base);
+          kx = rx * k; kz = rz * k;
+        }
+      }
+      const ox = _n.x * cs * kx + _b.x * sn * kz, oy = _n.y * cs * kx + _b.y * sn * kz, oz = _n.z * cs * kx + _b.z * sn * kz;
+      const k = (i * R + j) * 3, q = (i * R + j) * 4;
       pos[k] = _c.x + ox; pos[k + 1] = _c.y + oy; pos[k + 2] = _c.z + oz;
-      if (hollow) { const k2 = ((rings + i) * R + j) * 3, f = 1 - hollow; pos[k2] = _c.x + ox * f; pos[k2 + 1] = _c.y + oy * f; pos[k2 + 2] = _c.z + oz * f; }
+      fib[q] = t * L; fib[q + 1] = cs; fib[q + 2] = sn;
+      if (hollow) {
+        const k2 = ((rings + i) * R + j) * 3, q2 = ((rings + i) * R + j) * 4, f = 1 - hollow;
+        pos[k2] = _c.x + ox * f; pos[k2 + 1] = _c.y + oy * f; pos[k2 + 2] = _c.z + oz * f;
+        fib[q2] = t * L; fib[q2 + 1] = cs; fib[q2 + 2] = sn;
+      }
     }
     if (!hollow && (i === 0 || i === S)) { const k = (rings * R + (i === 0 ? 0 : 1)) * 3; pos[k] = _c.x; pos[k + 1] = _c.y; pos[k + 2] = _c.z; }
   }
+  // bundles around the circumference: fixed per structure (set at rest) so the stripes never jump while it moves
+  if (geo.userData.fibN == null) geo.userData.fibN = Math.max(6, Math.round(Math.PI * 2 * rMax / (geo.userData.fibSpacing || 0.0021)));
+  for (let q = 3; q < fib.length; q += 4) fib[q] = geo.userData.fibN;
+  geo.attributes.fib.needsUpdate = true;
   geo.attributes.position.needsUpdate = true;
   geo.computeVertexNormals();
   geo.attributes.normal.needsUpdate = true;
@@ -233,6 +374,14 @@ function staticSweep(ptsW, profile, ref = V(0, 1, 0), S = 24, R = 10) {
   const geo = makeSweepGeometry(S, R, 0, null);
   sweepFill(geo, curveThrough(ptsW), S, R, profile, (t, out) => out.copy(ref), 0);
   return geo;
+}
+// Body build: skin (subcutaneous fat) and muscle girth follow body mass; bones keep their size.
+// At fixed height, mass ∝ girth², so the envelope scales with √(m/70). Muscle changes far less than fat.
+// The shrink-wrapped skin sits one fat layer above the tissue: ~1 cm at 70 kg, ~0.5 cm lean, ~2.5 cm at 130 kg.
+const GIRTH = { skin: 1, muscle: 1, fat: 0.0095 };
+function setBuild(mass) {
+  GIRTH.skin = Math.max(0.9, Math.sqrt(mass / 70)); GIRTH.muscle = Math.pow(mass / 70, 0.18);
+  GIRTH.fat = 0.005 + 0.0113 * Math.max(0, mass / 70 - 0.6);
 }
 // dynamic sweep following anchors that ride on the skeleton
 class Sweep {
@@ -292,7 +441,8 @@ class Sweep {
         out.copy(this._refs[k]).lerp(this._refs[k + 1], f);
       };
     }
-    sweepFill(this.geometry, curveThrough(this._pts), this.S, this.R, this.profileFn, refAt, this.hollow);
+    const girth = this.geometry.userData.wrap ? 1 : GIRTH[this.struct?.kind] ?? 1;   // a wrapped skin takes its build from the fat layer
+    sweepFill(this.geometry, curveThrough(this._pts), this.S, this.R, this.profileFn, refAt, this.hollow, girth);
     return true;
   }
 }
@@ -322,6 +472,7 @@ function attachMesh(frame, geo, st, key, extra = {}) {
   frame.add(m); return m;
 }
 function addSweepMesh(st, sw, key, extra = {}) {
+  sw.geometry.userData.fibSpacing = TISSUE[key].fib;
   const m = new THREE.Mesh(sw.geometry, matFor(st, key));
   m.userData.sid = st.id; m.userData.region = extra.region || st.region; Object.assign(m.userData, extra);
   m.matrixAutoUpdate = false; tissueRoot.add(m);
@@ -765,19 +916,19 @@ COM.C.trunkUpper = anchorAt(FR.C.thorax, V(0, 1.22, 0.012));
 COM.C.pelvisSeg = anchorAt(pelvisF, V(0, 0.97, 0.0));
 
 // ─── 2.9 Muscles ──────────────────────────────────────────────────────────
-const C_TENDON = new THREE.Color(0xe8e1cf);
+const C_TENDON = new THREE.Color(0xe6d9c6);
 function bellyW(t, tp, td) { if (t <= tp || t >= 1 - td) return 0; const u = (t - tp) / (1 - tp - td); return Math.pow(Math.sin(Math.PI * u), 0.75); }
 for (const [base, M] of Object.entries(MUSCLES)) {
   for (const sd of SIDES) {
     const id = `${base}.${sd.k}`;
     const st = defStruct({ id, base, kind: 'muscle', layer: 'muscle', region: regionFor(M.region, sd.k), side: sd.k, info: M });
     const tone = 0.86 + 0.28 * hashStr(base);
-    const belly = new THREE.Color(0xb3302b).multiplyScalar(tone);
+    const belly = new THREE.Color(0xa8291f).multiplyScalar(tone);
     M.slips.forEach((sl, i) => {
       const anchors = sl.pts.map(p => mkAnchor(p, sd.k));
       const out = sl.out ? V(sl.out[0] * sd.s, sl.out[1], sl.out[2]) : null;
       const sw = new Sweep({
-        anchors, S: 36, R: 12, ref: out,
+        anchors, S: 44, R: 18, ref: out,
         profile: t => {
           const w = bellyW(t, sl.tp, sl.td), rT = 0.0026, r = rT + (sl.r * sw.bulge - rT) * Math.pow(w, 0.8);
           return out ? [Math.max(rT * 0.8, r * sl.f), r] : [r, Math.max(rT, r * sl.f)];
@@ -952,7 +1103,7 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
     const leg = new Sweep({
       anchors: [['pelvis', 0.088, 0.93, -0.006], ['fem', 0.1, 0.75, 0.0], ['tib', 0.09, 0.49, 0.0], ['tib', 0.085, 0.3, -0.01], ['tib', 0.08, 0.13, -0.005], ['foot', 0.08, 0.085, -0.005]].map(p => mkAnchor(p, k)),
       S: 60, R: 22,
-      profile: tableProfile([[0, 0.088, 0.09], [0.1, 0.083, 0.083], [0.25, 0.071, 0.07], [0.4, 0.055, 0.055], [0.44, 0.05, 0.052], [0.55, 0.05, 0.056, 0, -0.012], [0.62, 0.048, 0.052, 0, -0.01], [0.75, 0.034, 0.034], [0.86, 0.03, 0.032]]),
+      profile: tableProfile([[0, 0.058, 0.06], [0.05, 0.086, 0.088], [0.1, 0.083, 0.083], [0.25, 0.071, 0.07], [0.4, 0.055, 0.055], [0.44, 0.05, 0.052], [0.55, 0.05, 0.056, 0, -0.012], [0.62, 0.048, 0.052, 0, -0.01], [0.75, 0.034, 0.034], [0.86, 0.03, 0.032]]),
     });
     addSweepMesh(SKIN_ST, leg, 'skin', { region: 'll' + k });
     const foot = new Sweep({
@@ -961,5 +1112,99 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
       profile: tableProfile([[0, 0.026, 0.03], [0.05, 0.031, 0.04], [0.12, 0.041, 0.032], [0.2, 0.046, 0.018], [0.27, 0.036, 0.012]]),
     });
     addSweepMesh(SKIN_ST, foot, 'skin', { region: 'll' + k });
+  }
+}
+// Shrink-wrap (run once at rest): for every ring and angle of the trunk, limb and foot skin, find the outermost
+// tissue beneath it (muscle, bone, nerve, vessel of the same body region) as a scale of the drawn radius.
+// The skin then sits one fat layer above that, so the deltoid, pecs and quadriceps shape the surface,
+// and nothing pokes through it. Gaps between structures are bridged, then the field is smoothed like soft tissue.
+function wrapSkin() {
+  const ACCEPT = { body: ['thorax', 'core'], ulR: ['ulR'], ulL: ['ulL'], llR: ['llR'], llL: ['llL'] };
+  const FATK = { body: 0.9, ul: 0.6, ll: 0.8, foot: 0.4 };
+  const pts = {};   // region → flat world positions (subsampled)
+  const p = V();
+  for (const st of STRUCT.values()) {
+    if (st.kind === 'skin') continue;
+    for (const m of st.meshes) {
+      if (m.userData.inner) continue;
+      const reg = m.userData.region || st.region, pa = m.geometry.attributes.position, step = Math.max(1, Math.floor(pa.count / 500));
+      const arr = pts[reg] || (pts[reg] = []);
+      m.updateMatrixWorld(true);
+      for (let i = 0; i < pa.count; i += step) { p.fromBufferAttribute(pa, i).applyMatrix4(m.matrixWorld); arr.push(p.x, p.y, p.z); }
+    }
+  }
+  for (const sw of STRUCT.get('skin').sweeps) {
+    if (sw.S < 28) continue;   // fingers and neck keep their drawn shape
+    const reg = sw.mesh.userData.region, accept = ACCEPT[reg]; if (!accept) continue;
+    const geo = sw.geometry, F = geo.userData.frames, S = sw.S, R = sw.R, rings = S + 1;
+    const need = new Float32Array(rings * R).fill(-1);
+    const sp = new Float32Array(rings);
+    for (let i = 0; i < rings; i++) {
+      const a = Math.max(0, i - 1), b = Math.min(S, i + 1);
+      sp[i] = Math.hypot(F[b * 14] - F[a * 14], F[b * 14 + 1] - F[a * 14 + 1], F[b * 14 + 2] - F[a * 14 + 2]) / Math.max(1, b - a);
+    }
+    for (const rg of accept) {
+      const P = pts[rg]; if (!P) continue;
+      for (let q = 0; q < P.length; q += 3) {
+        const x = P[q], y = P[q + 1], z = P[q + 2];
+        let bi = -1, bd = Infinity;
+        for (let i = 0; i < rings; i++) { const o = i * 14, d = (x - F[o]) ** 2 + (y - F[o + 1]) ** 2 + (z - F[o + 2]) ** 2; if (d < bd) { bd = d; bi = i; } }
+        const o = bi * 14, dx = x - F[o], dy = y - F[o + 1], dz = z - F[o + 2];
+        if (Math.abs(dx * F[o + 9] + dy * F[o + 10] + dz * F[o + 11]) > sp[bi] * 0.75) continue;   // beyond the ends of this tube
+        const ex = (dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / F[o + 12], ey = (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / F[o + 13];
+        const e = Math.hypot(ex, ey); if (e > 2.0) continue;   // too far out: another part of the body
+        const j = ((Math.round(Math.atan2(ey, ex) / (Math.PI * 2) * R) % R) + R) % R, k = bi * R + j;
+        if (e > need[k]) need[k] = e;
+      }
+    }
+    // bridge empty bins around each ring, then empty rings along the tube
+    const ringHas = new Uint8Array(rings);
+    for (let i = 0; i < rings; i++) {
+      const row = i * R, filled = []; for (let j = 0; j < R; j++) if (need[row + j] >= 0) filled.push(j);
+      if (filled.length < R * 0.2) { for (let j = 0; j < R; j++) need[row + j] = -1; continue; }
+      ringHas[i] = 1;
+      for (let j = 0; j < R; j++) {
+        if (need[row + j] >= 0) continue;
+        let a = j, b = j, da = 0, db = 0;
+        do { a = (a - 1 + R) % R; da++; } while (need[row + a] < 0);
+        do { b = (b + 1) % R; db++; } while (need[row + b] < 0);
+        need[row + j] = (need[row + a] * db + need[row + b] * da) / (da + db);
+      }
+    }
+    if (!ringHas.some(Boolean)) continue;
+    for (let i = 0; i < rings; i++) {
+      if (ringHas[i]) continue;
+      let a = i, b = i; while (a >= 0 && !ringHas[a]) a--; while (b < rings && !ringHas[b]) b++;
+      for (let j = 0; j < R; j++) {
+        const va = a >= 0 ? need[a * R + j] : null, vb = b < rings ? need[b * R + j] : null;
+        need[i * R + j] = va == null ? vb : vb == null ? va : va + (vb - va) * (i - a) / (b - a);
+      }
+    }
+    // closing: dilate (so the envelope clears every peak), then blur; along the tube the kernel spans ~6 cm,
+    // around it ~2 bins, so the surface reads as one smooth layer instead of ring-by-ring ridges
+    const ri = Math.max(2, Math.round(0.03 / (sp[Math.floor(S / 2)] || 0.01)));
+    const filt = (src, rI, rJ, max) => {
+      const out = new Float32Array(src.length);
+      for (let i = 0; i < rings; i++) for (let j = 0; j < R; j++) {
+        let s = max ? -Infinity : 0, n = 0;
+        for (let di = -rI; di <= rI; di++) {
+          const ii = i + di; if (ii < 0 || ii > S) continue;
+          for (let dj = -rJ; dj <= rJ; dj++) { const v = src[ii * R + ((j + dj + R) % R)]; if (max) s = Math.max(s, v); else { s += v; n++; } }
+        }
+        out[i * R + j] = max ? s : s / n;
+      }
+      return out;
+    };
+    let w = filt(need, ri, 1, true);
+    w = filt(filt(w, ri, 1, false), ri, 1, false);
+    // fade back to the drawn taper where tubes join (trunk ends, limb roots): the designed junctions stay seamless
+    const trunk = reg === 'body';
+    for (let i = 0; i < rings; i++) {
+      const t = i / S, f = trunk ? smooth(0.04, 0.24, t) * smooth(0.0, 0.14, 1 - t) : smooth(0.0, 0.12, t);
+      for (let j = 0; j < R; j++) { const k = i * R + j; w[k] = Math.min(1 + (w[k] - 1) * f, 1.8); }
+    }
+    geo.userData.wrap = w;
+    geo.userData.fatK = reg === 'body' ? FATK.body : sw.S <= 30 ? FATK.foot : reg.startsWith('ul') ? FATK.ul : FATK.ll;
+    sw.update(true);
   }
 }

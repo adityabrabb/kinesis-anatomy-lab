@@ -65,7 +65,7 @@ function applyPose() {
   body.updateMatrixWorld(true);
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
-function updateSoft(force = false) { for (const sw of SWEEPS) sw.update(force); }
+function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; }
 function dofAxisWorld(pv, k) {
   const q = pv.parent.getWorldQuaternion(new THREE.Quaternion()).multiply(pv.userData.base);
   for (const d of pv.userData.dofQ) { if (d.k === k) return V(d.axis[0], d.axis[1], d.axis[2]).normalize().applyQuaternion(q); q.multiply(d.q); }
@@ -429,6 +429,7 @@ function targetFor(st, mesh) {
   return { o: near ? 1 : 0, pick: near };
 }
 function applyVisibility() {
+  aoPass.dirty = true;
   for (const st of STRUCT.values()) {
     for (const m of st.meshes) {
       const t = targetFor(st, m), ud = m.material.userData;
@@ -529,6 +530,7 @@ function startSection(o = {}) {
 }
 function updateSectionPlane(fresh = false) {
   const S = NAV.section; if (!S) return;
+  aoPass.dirty = true;
   let n = S.orient === 'axial' ? V(0, 1, 0) : S.orient === 'sagittal' ? V(1, 0, 0) : S.orient === 'coronal' ? V(0, 0, 1) : S.axis.clone();
   let mn = Infinity, mx = -Infinity;
   for (const p of S.pts) { const d = p.clone().sub(S.center).dot(n); mn = Math.min(mn, d); mx = Math.max(mx, d); }
@@ -552,6 +554,7 @@ function updateSectionPlane(fresh = false) {
   NAV.sliceList = list.sort((a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer] || structName(a).localeCompare(structName(b)));
 }
 function exitSection() {
+  aoPass.dirty = true;
   if (NAV.level !== 3 && !NAV.section) return;
   NAV.section = null; clipPlane.set(V(0, -1, 0), 1000); sectionViz.visible = false; CAP_ON.value = 0;
   if (SAVED_LAYERS.v) { Object.assign(LAYER_ON, SAVED_LAYERS.v); SAVED_LAYERS.v = null; renderLayers(); }
@@ -570,15 +573,18 @@ function pickAt(x, y) {
   ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const hits = raycaster.intersectObjects(PICKABLES, false);
+  let veil = null;   // a translucent skin is a veil: clicks pass through it to what lies beneath
   for (const h of hits) {
     const m = h.object, ud = m.material.userData;
     if (!m.visible || !m.material.visible || !ud.pick) continue;
     if (NAV.level === 3 && clipPlane.distanceToPoint(h.point) < 0) continue;
     const st = STRUCT.get(m.userData.sid); if (!st) continue;
     const region = m.userData.regionFn ? m.userData.regionFn(h.point) : (m.userData.region || st.region);
-    return { mesh: m, st, point: h.point, region };
+    const hit = { mesh: m, st, point: h.point, region };
+    if (st.kind === 'skin' && m.material.opacity < 0.6) { veil = veil || hit; continue; }
+    return hit;
   }
-  return null;
+  return veil;
 }
 const tooltip = $('#tooltip');
 let hoverEvt = null, downEvt = null;
@@ -633,10 +639,11 @@ function animateMaterials(dt, now) {
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
     ud.cur += (ud.target - ud.cur) * k; if (Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;
-    const o = ud.cur, tr = o < 0.995;
+    const o = ud.cur, tr = o < 0.995, solid = mat.visible && mat.depthWrite;
     mat.opacity = o; mat.visible = o > 0.008;
     if (mat.transparent !== tr) mat.transparent = tr;
     mat.depthWrite = o > 0.5;
+    if (solid !== (mat.visible && mat.depthWrite)) aoPass.dirty = true;   // a structure entered or left the AO pre-pass
     const side = tr && NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;
     if (mat.side !== side) { mat.side = side; mat.needsUpdate = true; }
     mat.wireframe = ud.wire;
@@ -700,7 +707,7 @@ function easeInsets(dt) {
 }
 function resize() {
   const { w, h } = vpSize(), t = targetInsets();
-  renderer.setSize(w, h, false); labelRenderer.setSize(w, h);
+  renderer.setSize(w, h, false); labelRenderer.setSize(w, h); { const pr = renderer.getPixelRatio(); aoPass.setSize(w * pr, h * pr); }
   INSET.tL = t.L; INSET.tT = t.T; INSET.tB = t.B;
   if (!INSET.init || matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(INSET, t); INSET.init = true; }
   applyProjection();
@@ -808,8 +815,8 @@ function renderLessons() {
 }
 function renderGlossary() {
   const el = $('#tool-glossary');
-  el.innerHTML = `<section class="sec"><h2>Glossary</h2><input class="search" id="gq" type="search" placeholder="Filter terms" aria-label="Filter glossary"><dl class="gloss" id="gl" style="margin-top:12px"></dl></section>`;
-  const draw = () => { const s = $('#gq').value.toLowerCase(); $('#gl').innerHTML = Object.entries(GLOSSARY).filter(([k, v]) => (k + v).toLowerCase().includes(s)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join(''); };
+  el.innerHTML = `<section class="sec"><h2>Glossary</h2><input class="search" id="gq" type="search" placeholder="Filter terms" aria-label="Filter glossary"><dl class="gloss" id="glossList" style="margin-top:12px"></dl></section>`;
+  const draw = () => { const s = $('#gq').value.toLowerCase(); $('#glossList').innerHTML = Object.entries(GLOSSARY).filter(([k, v]) => (k + v).toLowerCase().includes(s)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join(''); };
   $('#gq').addEventListener('input', draw); draw();
 }
 
@@ -1131,7 +1138,11 @@ function renderHUD() {
     inp.addEventListener('pointerdown', act); inp.addEventListener('focus', act);
   });
   if (J.ext) $('#extS').addEventListener('input', e => { MECH.ext[MECH.joint] = +e.target.value; MECH_DIRTY = true; syncHUD(); });
-  $('#massS').addEventListener('input', e => { MECH.mass = +e.target.value; $('#scopeM').textContent = `${MECH.mass} kg`; MECH_DIRTY = true; syncHUD(); });
+  $('#massS').addEventListener('input', e => {
+    MECH.mass = +e.target.value; $('#scopeM').textContent = `${MECH.mass} kg`;
+    setBuild(MECH.mass); updateSoft(true);   // the body fills out or slims down with the slider
+    MECH_DIRTY = true; syncHUD();
+  });
   $('#effSel').addEventListener('change', e => { MECH.effort = e.target.value; MECH_DIRTY = true; });
   syncHUD();
 }
@@ -1311,7 +1322,7 @@ let lastT = performance.now(), lastSlow = 0, drawerTimer = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
-  if (POSE_DIRTY) { updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) updateSectionPlane(); }
+  if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) updateSectionPlane(); }
   if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawer').scrollTop; renderDrawer(); $('#drawer').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
@@ -1323,8 +1334,9 @@ function frame(now) {
   if (sel && NAV.level >= 2) { const b = structBox(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); LBL.sel.element.textContent = structName(sel); LBL.sel.visible = true; } else LBL.sel.visible = false;
   animateMaterials(dt, now);
   const { w, h } = vpSize();
-  renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h); renderer.clear();
-  renderer.render(scene, camera);
+  renderer.setScissorTest(false);
+  renderScene(w, h);
+  camera.layers.enableAll();   // CSS2D labels test the camera's layers
   labelRenderer.render(scene, camera);
   const gs = 112;
   gCam.position.set(0, 0, 5.6).applyQuaternion(camera.quaternion); gCam.quaternion.copy(camera.quaternion);
@@ -1334,6 +1346,26 @@ function frame(now) {
   renderer.render(gScene, gCam); renderer.setScissorTest(false);
 }
 
+// Layer 0: the body's inner tissue. Layer 1: skin. Layer 2: overlays (vectors, ruler, planes, section frame).
+// Skin is the outermost tissue, so outside a cross-section it is drawn as a shell over everything:
+// inner tissue first (with its AO), then the depth is cleared and the skin is sorted only against itself.
+// A translucent skin then veils every muscle evenly, and an opaque one covers them, wherever a muscle bulges.
+const OVERLAY_GROUPS = [overlay, rulerGroup, planesGroup, sectionViz];
+raycaster.layers.enable(1);
+function renderScene(w, h) {
+  for (const g of OVERLAY_GROUPS) g.traverse(o => o.layers.set(2));
+  camera.layers.set(0);
+  aoPass.compute(renderer);
+  renderer.setRenderTarget(null); renderer.setViewport(0, 0, w, h); renderer.clear();
+  const shell = NAV.level !== 3, bg = scene.background;
+  if (!shell) camera.layers.enable(1);
+  renderer.render(scene, camera);
+  aoPass.blendToScreen(renderer);
+  scene.background = null;
+  if (shell) { renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera); }
+  camera.layers.set(2); renderer.render(scene, camera);
+  scene.background = bg;
+}
 function boot() {
   for (const st of STRUCT.values()) for (const m of st.meshes) PICKABLES.push(m);
   scene.traverse(o => {   // index every anatomical mesh: id, metadata, bounding box
@@ -1354,8 +1386,10 @@ function boot() {
   resetPose(); applyPose(); updateSoft(true);
   calibrateLopt(); updateSoft(true);
   for (const sw of SWEEPS) sw.restLength = sw.currentLength();
+  wrapSkin();
   window.__kinesis = {   // test and console handle
     API, NAV, MECH, POSE, STRUCT, select, startSection, focusRegion, back, pickAt, startLesson, mr: () => MR,
+    renderer, aoPass, scene, camera,
     project(id, t = 0.5) {   // screen point of a structure (sweep midpoint or mesh centre)
       const st = STRUCT.get(id), sw = st.sweeps[0]; let p;
       if (sw) { sw.readAnchors(); p = curveThrough(sw._pts).getPointAt(t); } else p = structBox(st).getCenter(V());
@@ -1369,6 +1403,8 @@ function boot() {
   const top = bodyBox().max.y; MECH.height = Math.round(top * 100);
   $('#scopeH').textContent = `${MECH.height} cm`;
   buildRuler(top);
+  for (const m of STRUCT.get('skin').meshes) m.layers.set(1);
+  scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });   // lights must reach every pass
   renderLayers(); renderAtlas(); renderLessons(); renderGlossary(); renderHUD();
   applyVisibility(); resize();
   const b = bodyBox(); const sph = b.getBoundingSphere(new THREE.Sphere());
