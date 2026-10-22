@@ -1,0 +1,6 @@
+bundle.mjs
+kinesis-anatomy-lab.html
+dist/
+shots/
+.vercel
+node_modules/
