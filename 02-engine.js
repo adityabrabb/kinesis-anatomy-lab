@@ -735,7 +735,7 @@ function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an
 // References: rib 10/11/12 lengths 19.5/16.5/9.9 cm (PMC10653596); costal cartilage 2-11 cm; sternum 5.1 + 10.2 cm + xiphoid 2.5 cm
 // (Folia Morphol. multislice study; CT study of 40 men); sternal angle T4/5, xiphisternal joint T9, xiphoid tip T10; infrasternal angle ~70 deg.
 const RIB_W   = [0.050, 0.076, 0.098, 0.113, 0.123, 0.129, 0.132, 0.132, 0.129, 0.123, 0.112, 0.092];     // lateral half-width (m)
-const RIB_Z0  = [-0.016, -0.019, -0.019, -0.016, -0.014, -0.012, -0.012, -0.013, -0.017, -0.026, -0.042, -0.058];   // plan centre z (world)
+const RIB_Z0  = [-0.012, -0.015, -0.015, -0.012, -0.010, -0.008, -0.008, -0.009, -0.013, -0.022, -0.040, -0.058];   // plan centre z (world)
 const RIB_XA  = [0.034, 0.044, 0.053, 0.059, 0.063, 0.066, 0.067, 0.066, 0.064, 0.058, 0.046, 0.040];    // x of the angle
 const RIB_DZA = [0.040, 0.041, 0.042, 0.043, 0.044, 0.045, 0.046, 0.046, 0.045, 0.043, 0.040, 0.036];    // angle: behind the body centre
 const RIB_YE  = [1.412, 1.386, 1.358, 1.327, 1.293, 1.257, 1.229, 1.199, 1.170, 1.145, 1.168, 1.180];    // y at the costochondral junction
@@ -744,7 +744,7 @@ const RIB_CART = [0.022, 0.030, 0.050, 0.066, 0.082, 0.098, 0.110, 0.070, 0.050,
 const RIB_RX  = [0.0040, 0.0052, 0.0060, 0.0064, 0.0066, 0.0067, 0.0067, 0.0066, 0.0064, 0.0060, 0.0050, 0.0040];   // shaft half-height
 const RIB_RZ  = [0.0085, 0.0070, 0.0050, 0.0038, 0.0032, 0.0030, 0.0029, 0.0029, 0.0029, 0.0028, 0.0026, 0.0026];   // shaft half-thickness
 const STERNUM_PTS = {};
-const STERNUM = { notch: [1.432, 0.040], angle: [1.382, 0.056], xiph: [1.283, 0.078], tip: [1.256, 0.080] };   // [y, z] of the sternum midline
+const STERNUM = { notch: [1.432, 0.046], angle: [1.382, 0.064], xiph: [1.283, 0.090], tip: [1.256, 0.092] };   // [y, z] of the sternum midline
 const trunkSternumZ = y => {      // midline z of the sternum at height y
   const S = STERNUM;
   if (y >= S.angle[0]) return S.angle[1] + (S.notch[1] - S.angle[1]) * clamp((y - S.angle[0]) / (S.notch[0] - S.angle[0]), 0, 1.2);
@@ -755,7 +755,7 @@ function trunkRibPlan(i, vc, rbv) {
   const k = i - 1, W = RIB_W[k], z0 = RIB_Z0[k], xa = RIB_XA[k], za = vc.z - RIB_DZA[k];
   const pts = [[rbv * 0.72 + 0.004, vc.z - rbv * 0.5], [0.0245 + 0.0015 * (i > 2), vc.z - 0.028], [0.031 + 0.0015 * (i > 2), vc.z - 0.0385]];
   const phA = -Math.acos(clamp(xa / W, 0, 0.98)), bp = (z0 - za) / -Math.sin(phA);
-  const front = i <= 7 ? trunkSternumZ(RIB_YS[k]) : [0, 0, 0, 0, 0, 0, 0, 0.072, 0.066, 0.058, 0.04, 0.0][k];
+  const front = i <= 7 ? trunkSternumZ(RIB_YS[k]) : [0, 0, 0, 0, 0, 0, 0, 0.080, 0.074, 0.066, 0.048, 0.0][k];
   const sx = 0.0125 + 0.0012 * Math.min(i, 5), ba = (front - z0) / Math.sqrt(1 - Math.min(0.9, (sx / W) ** 2));
   for (let d = Math.round(phA / DEG) + 3; d <= 90; d += 3) {
     const ph = d * DEG;
