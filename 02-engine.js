@@ -737,97 +737,209 @@ const STERNUM_PTS = {};
 }
 
 // upper limb bones
+// ── arm* sculpting kit: bone surfaces with their landmarks (tubercles, tuberosities, ridges), built at rest in world coordinates
+const armSp = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
+const armWrap = a => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
+// a smooth landmark: height h at (y0, th0) with spreads wy (along the bone) and wth (radians around it)
+const armBump = (y, th, y0, th0, wy, wth, h) => { const dy = (y - y0) / wy, da = armWrap(th - th0) / wth; return h * Math.exp(-(dy * dy + da * da)); };
+// polar radius of a superellipse with half-axes a (th = 0) and b (th = 90°); p < 2 pinches the tips into ridges
+const armPolar = (a, b, th, p = 2) => Math.pow(Math.pow(Math.abs(Math.cos(th)) / a, p) + Math.pow(Math.abs(Math.sin(th)) / b, p), -1 / p);
+// a tube along a centre line with a free section r = sec(f, th, centre): th runs from `lat` towards `ant`
+function armTube(pts, sec, o = {}) {
+  const S = o.S || 40, R = o.R || 20, lat = o.lat || V(1, 0, 0), ant = o.ant || V(0, 0, 1);
+  const curve = curveThrough(pts), nv = (S + 1) * R + 2, pos = new Float32Array(nv * 3), idx = [];
+  const c = V(), t = V(), u = V(), w = V(), c0 = V(), c1 = V();
+  let rh = 1;
+  for (let i = 0; i <= S; i++) {
+    const f = i / S; curve.getPointAt(f, c); curve.getTangentAt(f, t).normalize();
+    u.copy(lat).addScaledVector(t, -lat.dot(t)).normalize();
+    w.crossVectors(t, u); if (i === 0) rh = w.dot(ant) < 0 ? -1 : 1;
+    w.multiplyScalar(rh);
+    if (i === 0) c0.copy(c); if (i === S) c1.copy(c);
+    for (let j = 0; j < R; j++) {
+      const th = (j / R) * Math.PI * 2, r = Math.max(0.0005, sec(f, th, c)), k = (i * R + j) * 3, cs = Math.cos(th) * r, sn = Math.sin(th) * r;
+      pos[k] = c.x + u.x * cs + w.x * sn; pos[k + 1] = c.y + u.y * cs + w.y * sn; pos[k + 2] = c.z + u.z * cs + w.z * sn;
+    }
+  }
+  pos.set([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z], (S + 1) * R * 3);
+  const cs = (S + 1) * R, ce = cs + 1;
+  for (let i = 0; i < S; i++) for (let j = 0; j < R; j++) {
+    const a = i * R + j, b = i * R + (j + 1) % R, c2 = (i + 1) * R + j, d = (i + 1) * R + (j + 1) % R;
+    if (rh > 0) idx.push(a, b, c2, b, d, c2); else idx.push(a, c2, b, b, c2, d);
+  }
+  for (let j = 0; j < R; j++) {
+    const j1 = (j + 1) % R;
+    if (rh > 0) idx.push(cs, j1, j, ce, S * R + j, S * R + j1); else idx.push(cs, j, j1, ce, S * R + j1, S * R + j);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// a rounded solid (superellipsoid): e = 1 is an ellipsoid, e < 1 squares it off; `dir` tilts its long (y) axis
+function armBlob(c, rx, ry, rz, e = 1, dir = null, seg = 14, roll = 0) {
+  const nl = Math.max(6, Math.round(seg * 0.7)), nv = seg, pos = new Float32Array((nl + 1) * nv * 3), idx = [];
+  for (let i = 0; i <= nl; i++) {
+    const la = -Math.PI / 2 + Math.PI * i / nl, cl = armSp(Math.cos(la), e), sl = armSp(Math.sin(la), e);
+    for (let j = 0; j < nv; j++) { const lo = 2 * Math.PI * j / nv, k = (i * nv + j) * 3; pos[k] = rx * cl * armSp(Math.cos(lo), e); pos[k + 1] = ry * sl; pos[k + 2] = rz * cl * armSp(Math.sin(lo), e); }
+  }
+  for (let i = 0; i < nl; i++) for (let j = 0; j < nv; j++) { const a = i * nv + j, b = i * nv + (j + 1) % nv, c2 = (i + 1) * nv + j, d = (i + 1) * nv + (j + 1) % nv; idx.push(a, c2, b, b, c2, d); }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
+  if (roll) g.rotateY(roll);
+  if (dir) g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.clone().normalize()));
+  g.translate(c.x, c.y, c.z); return g;
+}
 for (const sd of SIDES) {
   const s = sd.s, k = sd.k, F = FR[k], P = POINTS[k], thorax = FR.C.thorax;
-  const ul = 'ul' + k, X = (x, y, z) => V(x * s, y, z);
+  const ul = 'ul' + k, X = (x, y, z) => V(x * s, y, z), LAT = V(s, 0, 0), ANT = V(0, 0, 1);
+  F.fingers.forEach((fg, i) => { F['mcp' + i] = fg.mcp; F['pip' + i] = fg.pip; F['dip' + i] = fg.dip; });   // named frames so muscle paths can anchor on the finger and thumb bones
+  F.tmcp = F.thumb.mcp; F.tip = F.thumb.ip;
   const SC = X(0.024, 1.446, 0.074);
   P.SC = SC;
+  // clavicle: S-shaped, flaring into a triangular sternal end and a flat acromial end
   const cl = boneStruct(`clavicle.${k}`, 'clavicle', BONES.clavicle, ul, k);
-  attachMesh(thorax, staticSweep([SC, X(0.075, 1.455, 0.064), X(0.125, 1.462, 0.038), X(0.164, 1.466, 0.003)], t => [0.0068 - 0.0012 * Math.sin(Math.PI * t), 0.006], V(0, 1, 0), 24, 10), cl, 'bone');
+  attachMesh(thorax, armTube([SC, X(0.045, 1.4495, 0.0765), X(0.075, 1.4555, 0.0715), X(0.105, 1.4615, 0.0515), X(0.13, 1.4665, 0.0285), X(0.15, 1.4685, 0.0125), X(0.1685, 1.467, 0.0035)], (f, th) => {
+    const med = 1 - smooth(0, 0.14, f), lat = smooth(0.6, 0.96, f);
+    const a = 0.0056 + 0.0038 * med - 0.0027 * lat, b = 0.0062 + 0.0032 * med + 0.0036 * lat;
+    let r = armPolar(a, b, th, 2);
+    r += armBump(f, th, 0.8, 4.1, 0.07, 0.7, 0.0026) - armBump(f, th, 0.4, 4.71, 0.25, 0.6, 0.0014);   // conoid tubercle (under the lateral end), subclavian groove
+    return r;
+  }, { lat: V(0, 1, 0), ant: ANT, S: 44, R: 18 }), cl, 'bone');
+  // scapula: thin blade, thick lateral border, raised spine into the acromion, hooked coracoid, pear-shaped glenoid
   const sc = boneStruct(`scapula.${k}`, 'scapula', BONES.scapula, ul, k);
-  const outline = [X(0.075, 1.432, -0.088), X(0.12, 1.428, -0.07), X(0.155, 1.4, -0.046), X(0.14, 1.33, -0.075), X(0.098, 1.255, -0.106), X(0.072, 1.33, -0.102), X(0.068, 1.395, -0.098)];
+  const outline = [X(0.077, 1.426, -0.099), X(0.123, 1.431, -0.079), X(0.152, 1.424, -0.052), X(0.158, 1.385, -0.043), X(0.143, 1.335, -0.071), X(0.126, 1.288, -0.094), X(0.1, 1.255, -0.109), X(0.083, 1.296, -0.108), X(0.073, 1.36, -0.104)];
   if (s < 0) outline.reverse();
+  const GL = X(0.1665, 1.4, -0.031);
   attachMesh(F.scap, merge([
-    plate(outline, 0.0045),
-    staticSweep([X(0.068, 1.4, -0.105), X(0.11, 1.425, -0.098), X(0.155, 1.447, -0.07), X(0.172, 1.461, -0.03)], t => [0.0055 + 0.004 * t, 0.0045], V(0, 1, 0), 16, 8),
-    ell(0.02, 0.0055, 0.016, X(0.172, 1.462, -0.02), 12),
-    staticSweep([X(0.135, 1.415, -0.036), X(0.147, 1.421, -0.002), X(0.152, 1.408, 0.024)], t => [0.0048 - 0.001 * t, 0.0042], V(0, 1, 0), 10, 8),
-    ell(0.004, 0.018, 0.012, X(0.164, 1.405, -0.03), 12),
-    ell(0.009, 0.014, 0.01, X(0.157, 1.4, -0.038), 10),
+    plate(outline, 0.0028),
+    armTube([X(0.158, 1.385, -0.045), X(0.142, 1.338, -0.072), X(0.126, 1.29, -0.095), X(0.103, 1.258, -0.108)], f => 0.0058 - 0.0024 * f, { lat: V(0, 0, 1), S: 18, R: 10 }),
+    armTube([X(0.074, 1.395, -0.104), X(0.11, 1.42, -0.098), X(0.142, 1.447, -0.077), X(0.159, 1.4585, -0.05), X(0.1715, 1.4645, -0.02), X(0.173, 1.4655, -0.003)], (f, th) => {
+      const up = 0.0082 * (1 - smooth(0.42, 0.86, f)) + 0.0042 * smooth(0.55, 1, f) + 0.0016, side = 0.0026 + 0.0105 * smooth(0.5, 0.95, f);
+      return armPolar(up, side, th, 2.4);
+    }, { lat: V(0, 1, 0), ant: V(0, 0, 1), S: 28, R: 12 }),
+    armTube([X(0.141, 1.423, -0.036), X(0.1435, 1.434, -0.0225), X(0.1465, 1.4365, -0.006), X(0.1525, 1.425, 0.014), X(0.1555, 1.409, 0.0285)], f => 0.0066 - 0.0024 * f, { lat: V(1, 0, 0), S: 16, R: 10 }),
+    armBlob(GL, 0.0042, 0.0195, 0.0128, 0.8, X(0.2, 1, 0.1).normalize().multiplyScalar(1), 16),
+    armBlob(X(0.1665, 1.4225, -0.031), 0.0042, 0.0045, 0.0065, 1, null, 8),
+    armBlob(X(0.077, 1.426, -0.099), 0.0045, 0.0048, 0.004, 1, null, 8),
   ]), sc, 'bone');
 
+  // humerus: head, tubercles and groove, deltoid tuberosity, flattened distal end with epicondyles, trochlea and capitulum
   const hu = boneStruct(`humerus.${k}`, 'humerus', BONES.humerus, ul, k);
   const GH = P.GH, E = P.E;
   attachMesh(F.hum, merge([
-    ell(0.0235, 0.0235, 0.0235, GH, 20),
-    ell(0.012, 0.014, 0.012, GH.clone().add(X(0.019, 0.004, 0.0)).add(V(0, 0, 0.004)), 12),
-    ell(0.007, 0.008, 0.007, GH.clone().add(V(0.004 * s, -0.006, 0.02)), 10),
-    latheBone(X(0.19, 1.388, -0.025), X(0.19, 1.123, -0.03), [0.02, 0.016, 0.0125, 0.0118, 0.012, 0.0128, 0.017, 0.024]),
-    ell(0.004, 0.018, 0.006, X(0.2025, 1.27, -0.022), 10),
-    ell(0.012, 0.011, 0.012, E.clone().add(V(-0.008 * s, 0, 0.003)), 14),
-    ell(0.0095, 0.0095, 0.0095, E.clone().add(V(0.012 * s, 0.002, 0.006)), 12),
-    ell(0.0085, 0.008, 0.0085, X(0.161, 1.115, -0.034), 10),
-    ell(0.006, 0.0065, 0.006, X(0.214, 1.117, -0.031), 10),
+    ell(0.0235, 0.0235, 0.0235, GH, 22),
+    armTube([X(0.186, 1.402, -0.025), X(0.198, 1.368, -0.026), X(0.2, 1.31, -0.0275), X(0.197, 1.25, -0.029), X(0.194, 1.19, -0.031), X(0.191, 1.14, -0.032), X(0.19, 1.118, -0.032)], (f, th, c) => {
+      const y = c.y, up = smooth(1.345, 1.405, y), dn = smooth(1.215, 1.122, y), mid = Math.exp(-Math.pow((y - 1.26) / 0.06, 2));
+      const a = 0.0118 + 0.0062 * up + 0.0158 * Math.pow(dn, 1.25) - 0.0007 * mid, b = 0.0118 + 0.0062 * up - 0.0036 * dn - 0.0007 * mid;
+      let r = armPolar(a, b, th, 2 - 0.5 * dn) * (1 + 0.05 * Math.cos(3 * th + 0.5) * smooth(1.3, 1.2, y));
+      r += armBump(y, th, 1.285, 0.4, 0.024, 0.55, 0.0034);
+      r -= armBump(y, th, 1.345, 0.95, 0.04, 0.35, 0.0026);
+      r -= 0.0013 * Math.exp(-Math.pow(armWrap(th - (4.1 + 2.3 * smooth(1.33, 1.19, y))) / 0.4, 2)) * smooth(1.355, 1.315, y) * smooth(1.17, 1.22, y);
+      return r;
+    }, { lat: LAT, ant: ANT, S: 46, R: 22 }),
+    armBlob(X(0.2075, 1.38, -0.033), 0.0088, 0.0175, 0.0118, 0.9, V(0.06, 1, 0), 14),     // greater tubercle
+    armBlob(X(0.1885, 1.376, -0.0065), 0.0068, 0.0145, 0.0078, 0.9, V(0, 1, 0.1), 12),     // lesser tubercle
+    ell(0.0125, 0.0105, 0.012, X(0.2105, 1.126, -0.034), 12),
+    ell(0.0125, 0.0085, 0.0115, X(0.1625, 1.124, -0.036), 12),
+    armBlob(X(0.1615, 1.118, -0.037), 0.0078, 0.0105, 0.0085, 0.9, null, 12),
+    armBlob(X(0.2185, 1.119, -0.0345), 0.0058, 0.0085, 0.0075, 0.9, null, 12),
+    latheBone(X(0.1665, 1.1075, -0.03), X(0.1965, 1.1075, -0.03), [0.0108, 0.0079, 0.0079, 0.0106]),     // trochlea (a spool)
+    ell(0.0086, 0.0086, 0.0086, X(0.2095, 1.1075, -0.0285), 14),                                        // capitulum
   ]), hu, 'bone');
-  longBoneInner(hu, F.hum, X(0.19, 1.388, -0.025), X(0.19, 1.123, -0.03), 0.0065, [[GH, 0.018, 0.018, 0.018], [E.clone().add(V(0, 0.012, 0)), 0.016, 0.011, 0.01]]);
+  longBoneInner(hu, F.hum, X(0.198, 1.368, -0.026), X(0.191, 1.14, -0.032), 0.0065, [[GH, 0.018, 0.018, 0.018], [E.clone().add(V(0, 0.014, 0)), 0.016, 0.011, 0.009]]);
 
+  // ulna: olecranon hook and coronoid around the trochlear notch, three-sided shaft, head with styloid
   const ul_ = boneStruct(`ulna.${k}`, 'ulna', BONES.ulna, ul, k);
+  const notch = []; for (let q = 0; q <= 8; q++) { const ph = q / 8 * Math.PI * 0.92; notch.push(X(0.1885, E.y + 0.0118 * Math.cos(ph), E.z - 0.0118 * Math.sin(ph))); }
   attachMesh(F.elb, merge([
-    ell(0.011, 0.016, 0.011, E.clone().add(V(-0.002 * s, 0.012, -0.018)), 12),
-    ell(0.008, 0.006, 0.008, E.clone().add(V(-0.002 * s, -0.018, 0.012)), 10),
-    latheBone(X(0.186, 1.098, -0.033), X(0.172, 0.868, -0.03), [0.0125, 0.011, 0.0085, 0.0075, 0.007, 0.0068, 0.0075, 0.009]),
-    ell(0.009, 0.009, 0.009, X(0.172, 0.87, -0.03), 10),
-    ell(0.003, 0.006, 0.003, X(0.166, 0.858, -0.034), 8),
+    armTube([X(0.1875, 1.09, -0.034), X(0.1835, 1.03, -0.0345), X(0.178, 0.96, -0.033), X(0.173, 0.9, -0.0305), X(0.1705, 0.872, -0.029)], (f, th, c) => {
+      const y = c.y, t = smooth(1.085, 0.95, y), hd = smooth(0.905, 0.872, y);
+      const a = 0.0086 - 0.0034 * t + 0.0034 * hd, b = 0.0108 - 0.0042 * t + 0.0022 * hd;
+      let r = armPolar(a, b, th, 2) * (1 + 0.13 * Math.cos(3 * th) * (0.35 + 0.65 * t) * (1 - hd));
+      return r;
+    }, { lat: LAT, ant: ANT, S: 40, R: 18 }),
+    armBlob(X(0.1875, 1.119, -0.0455), 0.0105, 0.0165, 0.0125, 0.85, V(0, 1, -0.28), 16),          // olecranon
+    armBlob(X(0.1875, 1.0865, -0.0175), 0.0105, 0.0078, 0.0125, 0.85, V(0, 0.2, 1), 14),            // coronoid process
+    armTube(notch, () => 0.0042, { lat: V(1, 0, 0), S: 16, R: 10 }),                                // rim of the trochlear notch
+    armBlob(X(0.1705, 0.8685, -0.0295), 0.0088, 0.0082, 0.0088, 1, null, 12),                       // ulnar head
+    armBlob(X(0.1665, 0.857, -0.0335), 0.0032, 0.0078, 0.0032, 1, null, 8),                          // styloid process
   ]), ul_, 'bone');
-  longBoneInner(ul_, F.elb, X(0.186, 1.098, -0.033), X(0.172, 0.868, -0.03), 0.0038, null);
+  longBoneInner(ul_, F.elb, X(0.1835, 1.03, -0.0345), X(0.1735, 0.9, -0.0305), 0.0036, null);
 
+  // radius: disc head, neck, tuberosity, bowed three-sided shaft, wide distal end with styloid and dorsal tubercle
   const ra = boneStruct(`radius.${k}`, 'radius', BONES.radius, ul, k);
   attachMesh(F.rad, merge([
-    cyl(P.RH.clone().add(V(0, 0.004, 0)), P.RH.clone().add(V(0, -0.006, 0)), 0.011, 0.011, 16),
-    latheBone(X(0.21, 1.09, -0.025), X(0.212, 0.872, -0.025), [0.0095, 0.007, 0.0075, 0.0085, 0.009, 0.0105, 0.0135, 0.0165]),
-    ell(0.005, 0.009, 0.005, X(0.205, 1.07, -0.018), 10),
-    ell(0.017, 0.008, 0.012, X(0.207, 0.866, -0.026), 12),
-    ell(0.004, 0.006, 0.004, X(0.225, 0.858, -0.024), 8),
+    cyl(P.RH.clone().add(V(0, 0.0055, 0)), P.RH.clone().add(V(0, -0.0045, 0)), 0.011, 0.0105, 18),
+    armTube([X(0.2105, 1.1, -0.026), X(0.2105, 1.086, -0.0265), X(0.2115, 1.05, -0.027), X(0.2135, 1.0, -0.0275), X(0.2155, 0.95, -0.0285), X(0.2145, 0.9, -0.0275), X(0.2125, 0.866, -0.026)], (f, th, c) => {
+      const y = c.y, t = smooth(1.075, 0.96, y), dist = smooth(0.945, 0.872, y);
+      const a = 0.0062 + 0.0016 * t + 0.0098 * dist, b = 0.0062 + 0.0016 * t + 0.0036 * dist;
+      let r = armPolar(a, b, th, 2) * (1 + 0.12 * Math.cos(3 * (th - Math.PI)) * (1 - 0.7 * dist));
+      r += armBump(y, th, 1.052, 3.7, 0.011, 0.55, 0.0042) + armBump(y, th, 0.878, 4.5, 0.008, 0.4, 0.0016);
+      return r;
+    }, { lat: LAT, ant: ANT, S: 40, R: 18 }),
+    armBlob(X(0.2265, 0.8605, -0.0255), 0.0042, 0.0078, 0.0045, 1, V(0.1, 1, 0), 10),             // radial styloid
+    armBlob(X(0.2125, 0.8648, -0.026), 0.0172, 0.0048, 0.0112, 0.9, null, 14),                       // carpal articular end
   ]), ra, 'bone');
-  longBoneInner(ra, F.rad, X(0.21, 1.09, -0.025), X(0.212, 0.872, -0.025), 0.0042, [[X(0.207, 0.872, -0.026), 0.012, 0.006, 0.008]]);
+  longBoneInner(ra, F.rad, X(0.2115, 1.05, -0.027), X(0.2145, 0.9, -0.0275), 0.0040, [[X(0.2125, 0.872, -0.026), 0.012, 0.006, 0.008]]);
 
-  // carpals
+  // carpals: rounded blocks, each tilted the way the bone sits, with the scaphoid tubercle, capitate head and hamate hook
+  const CP = { scaphoid: [0.0072, 0.0118, 0.0066, 0.85, V(0.45, 1, 0.5)], lunate: [0.0078, 0.0068, 0.0072, 0.8, V(0, 1, 0)], triquetrum: [0.0066, 0.0062, 0.0066, 0.8, V(-0.2, 1, 0)], pisiform: [0.0048, 0.0052, 0.0048, 1, null],
+    trapezium: [0.0072, 0.0075, 0.0066, 0.8, V(-0.3, 1, 0.3)], trapezoid: [0.006, 0.0066, 0.0062, 0.75, V(0, 1, 0)], capitate: [0.0066, 0.0098, 0.0068, 0.85, V(0, 1, 0)], hamate: [0.0068, 0.0082, 0.0066, 0.8, V(0.15, 1, 0)] };
   for (const [cid, nm, x, y, z, rx, ry, rz, note] of CARPALS) {
     const st = boneStruct(`${cid}.${k}`, 'carpal', { name: nm, latin: 'Os ' + cid, type: 'Short bone · carpal', plain: `One of the 8 carpal bones of the wrist. ${note}`,
       landmarks: 'Proximal row: scaphoid, lunate, triquetrum, pisiform. Distal row: trapezium, trapezoid, capitate, hamate.', joints: 'Radiocarpal, midcarpal and carpometacarpal joints.',
       clinical: note, fact: 'Mnemonic, lateral to medial, proximal then distal row: "Some Lovers Try Positions That They Can\'t Handle".' }, ul, k);
-    attachMesh(F.hand, ell(rx, ry, rz, X(x, y, z), 10), st, 'bone');
+    const c = CP[cid], gs = [armBlob(X(x, y, z), c[0], c[1], c[2], c[3], c[4] ? V(c[4].x * s, c[4].y, c[4].z) : null, 12)];
+    if (cid === 'hamate') gs.push(armBlob(X(x + 0.0005, y - 0.003, z + 0.0075), 0.0022, 0.0062, 0.0035, 1, V(0.1 * s, 1, 0.5), 8));
+    if (cid === 'scaphoid') gs.push(armBlob(X(x + 0.0035, y - 0.0052, z + 0.0045), 0.0034, 0.0042, 0.0032, 1, null, 8));
+    if (cid === 'capitate') gs.push(armBlob(X(x, y + 0.0062, z), 0.0058, 0.0058, 0.0058, 1, null, 10));
+    attachMesh(F.hand, merge(gs), st, 'bone');
   }
-  // metacarpals + phalanges
+  // metacarpals + phalanges: drawn on a natural 1.85 cm finger spacing (a flexion axis parallel to x does not care where along x a finger sits)
   const mcInfo = n => ({ name: `Metacarpal ${['I', 'II', 'III', 'IV', 'V'][n - 1]}`, latin: `Os metacarpale ${n}`, type: 'Long bone (miniature)',
     plain: n === 1 ? 'The thumb\'s metacarpal: short, thick and free to swing, which lets the thumb oppose.' : 'One of the long bones of the palm; its head is the knuckle.',
     landmarks: 'Base, shaft, head.', joints: 'Carpometacarpal and metacarpophalangeal (MCP) joints.',
     clinical: n === 5 ? 'A "boxer\'s fracture" breaks the neck of the 5th metacarpal after a punch.' : n === 1 ? 'A Bennett fracture breaks into the base of the thumb metacarpal.' : 'Knuckle fractures can rotate a finger: check that the fingers point to the scaphoid when making a fist.',
     fact: 'The hand has 27 bones: 8 carpals, 5 metacarpals, 14 phalanges.' });
-  F.fingers.forEach(fg => {
-    const st = boneStruct(`mc${fg.n}.${k}`, 'metacarpal', mcInfo(fg.n), ul, k);
-    attachMesh(F.hand, latheBone(V(fg.x * s, 0.823, -0.027), fg.head.clone(), [0.0055, 0.004, 0.0035, 0.0038, 0.0058], 10), st, 'bone');
+  const armPh = (a, L, base, shaft, head, tuft) => (f, th) => {   // section of a phalanx: wide base, waisted shaft, pulley head; flat on the palm side
+    const r = shaft + (base - shaft) * (1 - smooth(0, 0.22, f)) + (head - shaft) * smooth(0.72, 0.95, f) + (tuft || 0) * smooth(0.6, 0.9, f);
+    const taper = 1 - 0.8 * smooth(0.9, 1, f) * (tuft ? 1 : 0.4);
+    return armPolar(r * 1.05, r * 0.9, th, 2.2) * taper;
+  };
+  const FXH = [0.2205, 0.202, 0.1835, 0.165], MCB = [0.208, 0.1975, 0.187, 0.177];
+  F.fingers.forEach((fg, fi) => {
+    const dx = FXH[fi] - fg.x, st = boneStruct(`mc${fg.n}.${k}`, 'metacarpal', mcInfo(fg.n), ul, k);
+    const hd = X(FXH[fi], fg.yh, -0.022), bs = X(MCB[fi], 0.8225, -0.0272), mid = lerpV(bs, hd, 0.5).add(V(0, 0, -0.0028));
+    attachMesh(F.hand, merge([
+      armTube([bs, mid, hd.clone().add(V(0, 0.004, -0.0005))], (f, th) => armPolar(0.0042 + 0.0034 * (1 - smooth(0, 0.2, f)) + 0.0014 * smooth(0.75, 1, f), 0.0041 + 0.0022 * (1 - smooth(0, 0.2, f)), th, 2.2) * (1 - 0.15 * smooth(0.92, 1, f)), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 14, R: 10 }),
+      armBlob(hd, 0.0058, 0.0062, 0.0058, 1, null, 10),
+    ]), st, 'bone');
     const segs = [['proximal', fg.mcp, fg.head, fg.lens[0]], ['middle', fg.pip, fg.head.clone().add(V(0, -fg.lens[0], 0.001)), fg.lens[1]], ['distal', fg.dip, fg.head.clone().add(V(0, -fg.lens[0] - fg.lens[1], 0.0015)), fg.lens[2]]];
     segs.forEach(([pn, pv, a, L]) => {
       const ph = boneStruct(`ph${fg.n}${pn[0]}.${k}`, 'phalanx', { name: `${pn[0].toUpperCase() + pn.slice(1)} phalanx, ${fg.nm.toLowerCase()} finger`, latin: 'Phalanx', type: 'Long bone (miniature)',
         plain: 'A finger bone. Each finger has three phalanges; the thumb has two.', landmarks: 'Base, shaft, head; distal phalanges end in a tuft under the nail.',
         joints: pn === 'proximal' ? 'MCP and PIP joints.' : pn === 'middle' ? 'PIP and DIP joints.' : 'DIP joint.', clinical: 'A "mallet finger" is a torn extensor tendon at the base of the distal phalanx.', fact: 'Phalanx comes from the Greek for a line of soldiers.' }, ul, k);
-      const b = a.clone().add(V(0, -L + 0.0015, 0.0005));
-      attachMesh(pv, latheBone(a.clone().add(V(0, -0.0015, 0)), b, pn === 'distal' ? [0.0045, 0.0035, 0.003, 0.0032] : [0.005, 0.0038, 0.0036, 0.0045], 10), ph, 'bone');
+      const top = a.clone().add(V(dx * s, -0.0015, 0)), bot = a.clone().add(V(dx * s, -L + 0.0015, 0.0005)), dist = pn === 'distal';
+      attachMesh(pv, merge([
+        armTube([top, bot], armPh(top, L, dist ? 0.0052 : pn === 'proximal' ? 0.0058 : 0.0048, dist ? 0.0032 : 0.0036, dist ? 0.0034 : 0.0046, dist ? 0.0016 : 0), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }),
+        dist ? null : armBlob(bot.clone().add(V(0, 0.0012, 0)), 0.0046, 0.0042, 0.0044, 1, null, 8),
+      ]), ph, 'bone');
     });
   });
   {
     const T = F.thumb, base = X(0.217, 0.826, -0.022);
     const st = boneStruct(`mc1.${k}`, 'metacarpal', mcInfo(1), ul, k);
-    attachMesh(F.hand, latheBone(base, T.head.clone(), [0.006, 0.0045, 0.004, 0.0045, 0.0062], 10), st, 'bone');
+    attachMesh(F.hand, merge([
+      armTube([base, lerpV(base, T.head, 0.5).add(V(0.0008 * s, 0, -0.002)), T.head.clone()], (f, th) => armPolar(0.0052 + 0.0042 * (1 - smooth(0, 0.25, f)) + 0.0012 * smooth(0.75, 1, f), 0.0048 + 0.0028 * (1 - smooth(0, 0.25, f)), th, 2.2), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 14, R: 10 }),
+      armBlob(T.head.clone(), 0.0062, 0.0062, 0.0058, 1, null, 10),
+    ]), st, 'bone');
     const p1 = boneStruct(`ph1p.${k}`, 'phalanx', { name: 'Proximal phalanx, thumb', latin: 'Phalanx proximalis pollicis', type: 'Long bone (miniature)', plain: 'The thumb has two phalanges.', landmarks: 'Base, shaft, head.', joints: 'MCP and IP joints of the thumb.', clinical: '"Skier\'s thumb" tears the ulnar collateral ligament at its base.', fact: 'Losing the thumb removes about 40% of hand function.' }, ul, k);
-    attachMesh(T.mcp, latheBone(T.head.clone(), T.head.clone().addScaledVector(T.dir, T.lens[0]), [0.0055, 0.0042, 0.004, 0.0048], 10), p1, 'bone');
+    const e1 = T.head.clone().addScaledVector(T.dir, T.lens[0]);
+    attachMesh(T.mcp, merge([armTube([T.head.clone(), e1], armPh(null, T.lens[0], 0.0058, 0.0042, 0.0048, 0), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }), armBlob(e1, 0.0048, 0.0044, 0.0046, 1, null, 8)]), p1, 'bone');
     const p2 = boneStruct(`ph1d.${k}`, 'phalanx', { name: 'Distal phalanx, thumb', latin: 'Phalanx distalis pollicis', type: 'Long bone (miniature)', plain: 'The tip bone of the thumb.', landmarks: 'Base, tuft.', joints: 'Interphalangeal joint.', clinical: 'Crush injuries of the tip are common.', fact: 'The nail sits on its dorsal surface.' }, ul, k);
-    const a = T.head.clone().addScaledVector(T.dir, T.lens[0]);
-    attachMesh(T.ip, latheBone(a, a.clone().addScaledVector(T.dir, T.lens[1]), [0.005, 0.004, 0.0034, 0.0036], 10), p2, 'bone');
+    attachMesh(T.ip, armTube([e1, e1.clone().addScaledVector(T.dir, T.lens[1])], armPh(null, T.lens[1], 0.0054, 0.0036, 0.0036, 0.0018), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }), p2, 'bone');
   }
 }
-
 // lower limb bones
 for (const sd of SIDES) {
   const s = sd.s, k = sd.k, F = FR[k], P = POINTS[k], ll = 'll' + k, X = (x, y, z) => V(x * s, y, z);
