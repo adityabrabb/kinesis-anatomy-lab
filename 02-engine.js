@@ -577,6 +577,28 @@ function longBoneInner(st, frame, a, b, rMed, ends) {
 }
 
 // vertebrae + discs
+// Each vertebra: waisted body (kidney-shaped in the lumbar spine), pedicles, an arch of laminae round the canal, articular processes,
+// transverse processes and a spinous process that differs by region (long and tile-like in T4-T9, blade-like in L, bifid in C3-C6).
+// Body width/depth follow published CT/cadaver means (thoracic width 2.6-4.2 cm, depth 1.7-3.0 cm; lumbar width 4.3-5.1 cm, depth 3.0-3.3 cm).
+const TRUNK_SPANG = { T1: 18, T2: 28, T3: 38, T4: 48, T5: 55, T6: 58, T7: 58, T8: 56, T9: 50, T10: 38, T11: 22, T12: 10 };   // spinous process, degrees below horizontal
+function trunkVertBody(wx, wz, hb, seg, kidney) {
+  const N = 10, mid = []; for (let j = 0; j <= N; j++) { const u = j / N; mid.push(new THREE.Vector2(j === 0 || j === N ? 0.0001 : 0.88 + 0.12 * Math.pow(Math.abs(2 * u - 1), 2.2) + 0.05 * (u < 0.1 || u > 0.9 ? 1 : 0), u * hb)); }
+  const g = new THREE.LatheGeometry(mid, seg);
+  const p = g.attributes.position;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i) * wx, z = p.getZ(i) * wz;
+    if (kidney && z < 0) z += kidney * wz * Math.max(0, 1 - (x / wx) * (x / wx) * 1.8);   // concave back wall
+    p.setXYZ(i, x, p.getY(i), z);
+  }
+  g.computeVertexNormals(); return g;
+}
+function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an annular sector round the canal, extruded vertically
+  const outer = [], inner = [];
+  for (let a = a0; a <= a1; a += 12) { const ph = a * DEG; outer.push(new THREE.Vector2((rc + tt) * Math.cos(ph), -(zc + (rc + tt) * Math.sin(ph)))); inner.push(new THREE.Vector2(rc * Math.cos(ph), -(zc + rc * Math.sin(ph)))); }
+  const shape = new THREE.Shape([...outer, ...inner.reverse()]);
+  const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 1 });
+  g.rotateX(-Math.PI / 2); g.translate(0, y0, 0); return g;
+}
 {
   const VINFO = {
     C1: 'Atlas: a ring with no body that carries the skull (named after Atlas holding up the sky). The "yes" nod happens above it.',
@@ -596,28 +618,52 @@ function longBoneInner(st, frame, a, b, rMed, ends) {
       fact: `Part of the 24 movable vertebrae: 7 cervical, 12 thoracic, 5 lumbar. ${type === 'C' ? 'Almost every mammal, giraffe included, has 7 neck vertebrae.' : ''}`,
     };
     const st = boneStruct(`vert.${id}`, 'vertebra', info, region, 'C', { label: id });
+    const L = type === 'L', T = type === 'T', Cv = type === 'C';
+    const wx = rb * (L ? 1.07 : T ? 1.0 : 1.06), wz = rb * (L ? 0.78 : T ? 0.82 : 0.78);
+    const zc = -(rb + rc * 0.85), tt = L ? 0.0050 : T ? 0.0036 : 0.0028, lamH = hb * (L ? 0.78 : T ? 0.76 : 0.68);
     const gs = [];
-    if (id !== 'C1') gs.push(cyl(V(0, hd, 0), V(0, hd + hb, 0), rb, rb, 18));
-    // neural arch ring around the canal
-    const ring = new THREE.TorusGeometry(rc, type === 'L' ? 0.0052 : type === 'T' ? 0.0038 : 0.0032, 7, 20);
-    ring.rotateX(Math.PI / 2); ring.translate(0, yc, -(rb + rc * 0.85)); gs.push(ring);
-    const back = V(0, yc, -(rb + rc * 1.85));
-    const spAng = type === 'L' ? 12 : type === 'T' ? 52 : (id === 'C7' ? 18 : 25);
-    const spLen = type === 'L' ? 0.032 : type === 'T' ? 0.034 : (id === 'C7' ? 0.03 : id === 'C1' ? 0.004 : 0.017);
-    gs.push(cyl(back, back.clone().add(V(0, -Math.sin(spAng * DEG) * spLen, -Math.cos(spAng * DEG) * spLen)), type === 'L' ? 0.006 : 0.0035, type === 'L' ? 0.004 : 0.0022, 8));
-    const tl = type === 'L' ? 0.032 : type === 'T' ? 0.024 : (id === 'C1' ? 0.034 : 0.016);
+    if (id !== 'C1') { const b = trunkVertBody(wx, wz, hb, 20, L ? 0.2 : T ? 0.14 : 0.1); b.translate(0, hd, 0); gs.push(b); }
+    gs.push(trunkVertArch(rc, tt, lamH, zc, yc - lamH / 2, id === 'C1' ? 4 : 168, id === 'C1' ? 356 : 372));
     for (const sx of [-1, 1]) {
-      const a = V(sx * rc * 0.8, yc, -(rb + rc * 0.9));
-      gs.push(cyl(a, a.clone().add(V(sx * tl, type === 'T' ? 0.004 : 0, type === 'T' ? -0.01 : -0.004)), type === 'L' ? 0.004 : 0.003, 0.0025, 8));
+      const pr = L ? 0.0056 : T ? 0.0040 : 0.0030;
+      if (id !== 'C1') gs.push(cyl(V(sx * wx * 0.6, yc + hb * 0.12, -wz * 0.72), V(sx * (rc + tt * 0.5), yc + hb * 0.08, zc + rc * 0.45), pr, pr * 0.85, 8));   // pedicle
+      // articular processes: superior (above the lamina) and inferior (below, slightly behind)
+      gs.push(ell(L ? 0.0046 : 0.0040, L ? 0.0072 : 0.0050, L ? 0.0046 : 0.0040, V(sx * (rc + tt + (L ? 0.0012 : 0.0006)), yc + lamH / 2 + 0.0008, zc - rc * 0.1 + (L ? 0.0 : 0.002)), 8));
+      gs.push(ell(L ? 0.0042 : 0.0038, L ? 0.0066 : 0.0046, L ? 0.0044 : 0.0038, V(sx * (rc + tt * 0.4), yc - lamH / 2 - 0.0012, zc - rc - tt * 0.5 + 0.001), 8));
+      // transverse process
+      const base = V(sx * (rc + tt * 0.6), yc + (T ? 0.002 : 0), zc - (Cv ? 0 : rc * 0.35));
+      const tip = Cv ? base.clone().add(V(sx * (id === 'C7' ? 0.020 : 0.0155), -0.0015, 0.003)) : T ? base.clone().add(V(sx * 0.025, 0.002, -0.0072)) : base.clone().add(V(sx * 0.030, -0.0015, -0.0042));
+      if (id !== 'C1') gs.push(staticSweep([base, lerpV(base, tip, 0.5), tip], t => T ? [0.0046 - 0.0006 * t, 0.0042 - 0.0006 * t] : L ? [0.0036 - 0.0014 * t, 0.0026 - 0.0008 * t] : [0.0034, 0.0030 - 0.0006 * t], V(0, 1, 0), 6, 8));
+      else gs.push(ell(0.0075, 0.0062, 0.0085, V(sx * 0.0178, yc, zc + 0.014), 10), staticSweep([V(sx * 0.0095, yc, zc - 0.002), V(sx * 0.024, yc, zc + 0.002), V(sx * 0.030, yc, zc + 0.002)], () => [0.0030, 0.0030], V(0, 1, 0), 6, 8));
+      if (T) gs.push(ell(0.0052, 0.0050, 0.0050, tip.clone().add(V(sx * 0.0008, 0, 0.0016)), 8),                                  // costal facet at the tip
+        ell(0.0034, 0.0042, 0.0034, V(sx * wx * 0.93, hd + hb * 0.86, -wz * 0.5), 8), ell(0.0030, 0.0036, 0.0030, V(sx * wx * 0.93, hd + hb * 0.12, -wz * 0.5), 8));   // demifacets
+      if (Cv && id !== 'C1') gs.push(ell(0.0030, 0.0036, 0.0066, V(sx * wx * 0.86, hd + hb * 0.97, -wz * 0.05), 8));            // uncinate processes
     }
-    if (id === 'C1') gs.push(cyl(V(-0.008, yc, rb * 0.6), V(0.008, yc, rb * 0.6), 0.004, 0.004, 8));
-    if (id === 'C2') gs.push(cyl(V(0, hd + hb, 0.002), V(0, hd + hb + 0.016, 0.003), 0.0055, 0.004, 10));
+    // spinous process
+    const back = V(0, yc, zc - rc - tt + 0.0006);
+    if (id === 'C1') gs.push(ell(0.0030, 0.0030, 0.0042, back.clone().add(V(0, 0, -0.0016)), 8));
+    else {
+      const ang = (L ? (n === 5 ? 4 : 9) : T ? TRUNK_SPANG[id] : id === 'C7' ? 20 : id === 'C2' ? 14 : 24) * DEG;
+      const len = L ? (n === 5 ? 0.024 : 0.029) : T ? 0.030 + 0.001 * Math.sin(Math.PI * (n - 1) / 11) * 4 : id === 'C7' ? 0.030 : id === 'C2' ? 0.020 : 0.015;
+      const dir = V(0, -Math.sin(ang), -Math.cos(ang));
+      const lat = L ? 0.0036 : T ? 0.0030 : id === 'C7' ? 0.0030 : 0.0026, hv = L ? 0.0104 : T ? 0.0050 : Cv ? 0.0040 : 0.005;
+      const sp = (off) => {
+        const a = back.clone().add(V(off, 0, 0)), b = a.clone().addScaledVector(dir, len * (off ? 0.8 : 1));
+        return staticSweep([a, lerpV(a, b, 0.5), b], t => [lat * (1 - 0.15 * t), hv * (L ? 1 - 0.1 * t : 1 - 0.35 * t)], V(1, 0, 0), 6, 8);
+      };
+      if (Cv && id !== 'C7' && id !== 'C2') gs.push(sp(-0.0034), sp(0.0034)); else gs.push(sp(0));
+      if (id === 'C2') gs.push(cyl(V(0, hd + hb, 0.002), V(0, hd + hb + 0.016, 0.003), 0.0055, 0.004, 10));
+    }
     const vm = new THREE.Mesh(merge(gs), matFor(st, 'bone'));
     vm.userData.sid = st.id; vm.userData.region = region; pv.add(vm);
-    const disc = new THREE.Mesh(cyl(V(0, 0.0003, 0), V(0, hd - 0.0003, 0), rb * 0.94, rb * 0.94, 18), matFor(st, 'disc'));
+    // disc: a lens (annulus bulging at the rim), as wide as the body
+    const dp = []; for (let j = 0; j <= 6; j++) { const u = j / 6; dp.push(new THREE.Vector2(j === 0 || j === 6 ? 0.0001 : 0.93 + 0.07 * Math.sin(Math.PI * u), 0.0003 + u * (hd - 0.0006))); }
+    const dg = new THREE.LatheGeometry(dp, 20); dg.scale(wx * 1.02, 1, wz * 1.02);
+    const disc = new THREE.Mesh(dg, matFor(st, 'disc'));
     disc.userData.sid = st.id; disc.userData.region = region; pv.add(disc);
-    if (type === 'L' || type === 'T') {
-      const sp = new THREE.Mesh(cyl(V(0, hd + 0.002, 0), V(0, hd + hb - 0.002, 0), rb * 0.72, rb * 0.72, 12), matFor(st, 'spongy'));
+    if (L || T) {
+      const sg = cyl(V(0, hd + 0.002, 0), V(0, hd + hb - 0.002, 0), 1, 1, 12); sg.scale(wx * 0.72, 1, wz * 0.72);
+      const sp = new THREE.Mesh(sg, matFor(st, 'spongy'));
       sp.userData.sid = st.id; sp.userData.inner = true; sp.visible = false; st.innerMeshes.push(sp); pv.add(sp);
     }
   }
@@ -683,24 +729,66 @@ function longBoneInner(st, frame, a, b, rMed, ends) {
 }
 
 // rib cage, sternum
-const RIB_W = [0.055, 0.08, 0.1, 0.115, 0.125, 0.132, 0.137, 0.138, 0.135, 0.128, 0.115, 0.095];
-const RIB_B = [0.062, 0.07, 0.078, 0.084, 0.089, 0.092, 0.094, 0.094, 0.091, 0.086, 0.078, 0.068];
-const RIB_D = [0.022, 0.036, 0.05, 0.062, 0.072, 0.08, 0.088, 0.092, 0.094, 0.09, 0.075, 0.055];
+// Rib model (adult male, ~1.77 m). Plan outline of each rib ring = ellipse (half-width W, centre z0, depth bp behind / ba in front),
+// reached from the vertebra through a neck and a tubercle at the transverse process, with the angle ~6 cm off the midline.
+// Heights: the rib slopes down to the costochondral junction (yE), the cartilage then climbs to the sternum (yS).
+// References: rib 10/11/12 lengths 19.5/16.5/9.9 cm (PMC10653596); costal cartilage 2-11 cm; sternum 5.1 + 10.2 cm + xiphoid 2.5 cm
+// (Folia Morphol. multislice study; CT study of 40 men); sternal angle T4/5, xiphisternal joint T9, xiphoid tip T10; infrasternal angle ~70 deg.
+const RIB_W   = [0.050, 0.076, 0.098, 0.113, 0.123, 0.129, 0.132, 0.132, 0.129, 0.123, 0.112, 0.092];     // lateral half-width (m)
+const RIB_Z0  = [-0.016, -0.019, -0.019, -0.016, -0.014, -0.012, -0.012, -0.013, -0.017, -0.026, -0.042, -0.058];   // plan centre z (world)
+const RIB_XA  = [0.034, 0.044, 0.053, 0.059, 0.063, 0.066, 0.067, 0.066, 0.064, 0.058, 0.046, 0.040];    // x of the angle
+const RIB_DZA = [0.040, 0.041, 0.042, 0.043, 0.044, 0.045, 0.046, 0.046, 0.045, 0.043, 0.040, 0.036];    // angle: behind the body centre
+const RIB_YE  = [1.412, 1.386, 1.358, 1.327, 1.293, 1.257, 1.229, 1.199, 1.170, 1.145, 1.168, 1.180];    // y at the costochondral junction
+const RIB_YS  = [1.412, 1.382, 1.353, 1.328, 1.306, 1.293, 1.283];                                       // y where cartilage 1-7 meets the sternum
+const RIB_CART = [0.022, 0.030, 0.050, 0.066, 0.082, 0.098, 0.110, 0.070, 0.050, 0.035, 0.014, 0.010];    // costal cartilage length (m)
+const RIB_RX  = [0.0040, 0.0052, 0.0060, 0.0064, 0.0066, 0.0067, 0.0067, 0.0066, 0.0064, 0.0060, 0.0050, 0.0040];   // shaft half-height
+const RIB_RZ  = [0.0085, 0.0070, 0.0050, 0.0038, 0.0032, 0.0030, 0.0029, 0.0029, 0.0029, 0.0028, 0.0026, 0.0026];   // shaft half-thickness
 const STERNUM_PTS = {};
+const STERNUM = { notch: [1.432, 0.040], angle: [1.382, 0.056], xiph: [1.283, 0.078], tip: [1.256, 0.080] };   // [y, z] of the sternum midline
+const trunkSternumZ = y => {      // midline z of the sternum at height y
+  const S = STERNUM;
+  if (y >= S.angle[0]) return S.angle[1] + (S.notch[1] - S.angle[1]) * clamp((y - S.angle[0]) / (S.notch[0] - S.angle[0]), 0, 1.2);
+  return S.angle[1] + (S.xiph[1] - S.angle[1]) * clamp((S.angle[0] - y) / (S.angle[0] - S.xiph[0]), 0, 1.3);
+};
+// the plan path (head -> neck -> tubercle -> angle -> ellipse) of rib i (1-12) on the +x side, as [x, z] points with the arc length
+function trunkRibPlan(i, vc, rbv) {
+  const k = i - 1, W = RIB_W[k], z0 = RIB_Z0[k], xa = RIB_XA[k], za = vc.z - RIB_DZA[k];
+  const pts = [[rbv * 0.72 + 0.004, vc.z - rbv * 0.5], [0.0245 + 0.0015 * (i > 2), vc.z - 0.028], [0.031 + 0.0015 * (i > 2), vc.z - 0.0385]];
+  const phA = -Math.acos(clamp(xa / W, 0, 0.98)), bp = (z0 - za) / -Math.sin(phA);
+  const front = i <= 7 ? trunkSternumZ(RIB_YS[k]) : [0, 0, 0, 0, 0, 0, 0, 0.072, 0.066, 0.058, 0.04, 0.0][k];
+  const sx = 0.0125 + 0.0012 * Math.min(i, 5), ba = (front - z0) / Math.sqrt(1 - Math.min(0.9, (sx / W) ** 2));
+  for (let d = Math.round(phA / DEG) + 3; d <= 90; d += 3) {
+    const ph = d * DEG;
+    pts.push([W * Math.cos(ph), z0 + (ph < 0 ? bp : ba) * Math.sin(ph)]);
+  }
+  pts[pts.length - 1][0] = Math.min(pts[pts.length - 1][0], sx);
+  const cum = [0]; for (let j = 1; j < pts.length; j++) cum.push(cum[j - 1] + Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]));
+  return { pts, cum, total: cum[cum.length - 1], ba, bp, W, z0 };
+}
 {
   const thorax = FR.C.thorax;
-  const ribEnds = {};
+  const ribEnds = {}, cartPts = {};
   for (const sd of SIDES) {
     const s = sd.s;
     for (let i = 1; i <= 12; i++) {
-      const vc = VERT['T' + i].center, w = RIB_W[i - 1], b = RIB_B[i - 1], drop = RIB_D[i - 1], zc = vc.z - 0.032 + b;
-      const phiEnd = i <= 7 ? 58 : i <= 10 ? 40 : i === 11 ? 5 : -15;
-      const pts = [V(s * 0.016, vc.y + 0.004, vc.z - 0.008)];
-      const n = 7;
-      for (let k = 0; k <= n; k++) {
-        const phi = -80 + (phiEnd + 80) * k / n, f = (phi + 90) / 180;
-        pts.push(V(s * w * Math.cos(phi * DEG), vc.y - drop * Math.pow(f, 1.25), zc + b * Math.sin(phi * DEG)));
-      }
+      const k = i - 1, v = VERT['T' + i], vc = v.center, yh = vc.y + (i === 1 ? 0.006 : 0.004);
+      const plan = trunkRibPlan(i, vc, v.rb), { pts: pp, cum, total } = plan;
+      const cartLen = RIB_CART[k], sCut = i <= 7 ? total - cartLen : [0.268, 0.238, 0.200, 0.168, 0.100][i - 8];   // where the bone ends along the plan path
+      // y along the path: neck and tubercle level, then down to the costochondral junction, then the cartilage up to the sternum
+      const yE = RIB_YE[k], yS = i <= 7 ? RIB_YS[k] : yE + 0.012, nTub = 2, sTub = cum[nTub];
+      const yAt = d => {
+        if (d <= sTub) return yh - 0.004 * (d / sTub);
+        const yt = yh - 0.004;
+        if (d <= sCut) return yt - (yt - yE) * Math.pow((d - sTub) / (sCut - sTub), 1.12);
+        const u = clamp((d - sCut) / Math.max(total - sCut, 1e-4), 0, 1); return yE + (yS - yE) * u * u * (3 - 2 * u);
+      };
+      const at = d => {   // point on the plan path at arc length d
+        let j = 1; while (j < pp.length - 1 && cum[j] < d) j++;
+        const f = clamp((d - cum[j - 1]) / (cum[j] - cum[j - 1]), 0, 1);
+        return V(s * (pp[j - 1][0] + (pp[j][0] - pp[j - 1][0]) * f), yAt(d), pp[j - 1][1] + (pp[j][1] - pp[j - 1][1]) * f);
+      };
+      const bone = [], NB = 34; for (let j = 0; j <= NB; j++) bone.push(at(sCut * j / NB));
+      const E = bone[bone.length - 1], H = bone[0], Tub = at(sTub);
       const kind = i <= 7 ? 'true rib (vertebrosternal)' : i <= 10 ? 'false rib (vertebrochondral)' : 'floating rib (vertebral)';
       const info = {
         name: `Rib ${i}`, latin: `Costa ${i}`, type: `Flat bone · ${kind}`,
@@ -711,29 +799,47 @@ const STERNUM_PTS = {};
         fact: 'Breathing in raises the upper ribs like a pump handle and the lower ribs like a bucket handle.',
       };
       const st = boneStruct(`rib${i}.${sd.k}`, 'rib', info, 'thorax', sd.k, { label: `Rib ${i}` });
-      attachMesh(thorax, staticSweep(pts, t => [0.0075 * (1 - 0.25 * t), 0.003], V(0, 1, 0), 30, 8), st, 'bone');
-      ribEnds[sd.k + i] = { end: pts[pts.length - 1], zc, b };
-      if (i <= 10) {
-        const e = pts[pts.length - 1];
-        let target;
-        if (i <= 7) target = V(s * 0.02, e.y - 0.006 + (i >= 6 ? 0.012 : 0), zc + b * 0.985);
-        else { const prev = ribEnds[sd.k + (i - 1)]; target = V(s * (0.042 + 0.012 * (i - 8)), prev.end.y - 0.012, prev.zc + prev.b * 0.86); }
-        const mid = lerpV(e, target, 0.5).add(V(0, -0.004, 0.006));
-        attachMesh(thorax, staticSweep([e, mid, target], () => [0.0068, 0.0032], V(0, 1, 0), 12, 8), st, 'cart');
-        ribEnds[sd.k + i].cart = target;
-      }
+      const rx = RIB_RX[k], rz = RIB_RZ[k];
+      const prof = (t, d) => {
+        const shaft = smooth(0.026, 0.07, d), front = smooth(sCut - 0.05, sCut, d), head = 1 - smooth(0.0, 0.006, d);
+        return [0.0036 + (rx - 0.0036) * shaft + 0.0007 * front + 0.0014 * head, 0.0032 + (rz - 0.0032) * shaft + 0.0006 * front + 0.0022 * head];
+      };
+      attachMesh(thorax, merge([
+        staticSweep(bone, prof, V(0, 1, 0), 64, 10),
+        ell(0.0052, 0.0058, 0.0046, H.clone().add(V(-s * 0.001, 0.0005, 0.0015)), 10),
+        ell(0.0046, 0.0044, 0.0042, Tub.clone().add(V(0, 0.0005, -0.0028)), 10),
+        ell(rz + 0.0012, rx + 0.0006, rz + 0.0016, E, 10),
+      ]), st, 'bone');
+      ribEnds[sd.k + i] = { E, plan, at, sCut, total };
+      // costal cartilage
+      const cp = [];
+      if (i <= 7) { const n = 12; for (let j = 0; j <= n; j++) cp.push(at(sCut + (total - sCut) * j / n)); }
+      else if (i <= 10) {
+        const prev = cartPts[sd.k + (i - 1)], tgt = prev[Math.round(prev.length * 0.68)].clone().add(V(0, -0.006, 0.002));
+        cp.push(E.clone(), lerpV(E, tgt, 0.5).add(V(0, 0.0, 0.004)), tgt);
+      } else cp.push(E.clone(), lerpV(E, E.clone().add(V(s * 0.004, -0.004, 0.006)), 0.5), E.clone().add(V(s * 0.004, -0.004, 0.006)));
+      cartPts[sd.k + i] = cp;
+      const c0 = i <= 2 ? 0.0058 : 0.0047, c1 = i <= 7 ? 0.0036 : 0.003;
+      attachMesh(thorax, staticSweep(cp, t => [c0 + (c1 - c0) * t, 0.0030 + 0.0006 * (i <= 2 ? 1 : 0) + 0.0008 * (1 - t)], V(0, 1, 0), 24, 8), st, 'cart');
+      ribEnds[sd.k + i].cart = cp[cp.length - 1];
     }
   }
-  const top = ribEnds.L1.cart.clone().setX(0).add(V(0, 0.016, -0.004));
-  const mid = ribEnds.L3.cart.clone().setX(0);
-  const low = ribEnds.L7.cart.clone().setX(0);
-  STERNUM_PTS.top = top; STERNUM_PTS.low = low;
+  // sternum: manubrium, body, xiphoid process (manubrium and body meet at the sternal angle, T4/5)
+  const S = STERNUM, Pn = V(0, S.notch[0], S.notch[1]), Pa = V(0, S.angle[0], S.angle[1]), Px = V(0, S.xiph[0], S.xiph[1]), Pt = V(0, S.tip[0], S.tip[1]);
+  STERNUM_PTS.top = Pn; STERNUM_PTS.low = Px;
   const st = boneStruct('sternum', 'sternum', BONES.sternum, 'thorax', 'C');
+  const bumps = [];
+  for (const sx of [-1, 1]) {
+    bumps.push(ell(0.0075, 0.0085, 0.0065, V(sx * 0.0245, S.notch[0] - 0.007, S.notch[1] + 0.001), 10));   // clavicular notches
+    for (let i = 1; i <= 7; i++) { const y = RIB_YS[i - 1]; bumps.push(ell(0.0042, 0.0045, 0.0042, V(sx * (i === 1 ? 0.0255 : i === 2 ? 0.019 : 0.0135 + 0.0008 * (i > 5)), y, trunkSternumZ(y)), 8)); }
+  }
+  bumps.push(ell(0.0155, 0.0032, 0.0046, V(0, S.angle[0], S.angle[1] + 0.003), 10));                      // sternal angle ridge
   attachMesh(thorax, merge([
-    staticSweep([top, lerpV(top, mid, 0.5), mid.clone().add(V(0, 0.01, 0))], t => [0.017 - 0.006 * t, 0.006], V(1, 0, 0), 10, 10),
-    staticSweep([mid.clone().add(V(0, 0.012, 0)), lerpV(mid, low, 0.5), low], t => [0.013, 0.0055], V(1, 0, 0), 12, 10),
-    staticSweep([low, low.clone().add(V(0, -0.03, 0.006))], t => [0.008 * (1 - 0.6 * t), 0.003], V(1, 0, 0), 6, 8),
+    staticSweep([Pn.clone().add(V(0, 0.002, 0)), lerpV(Pn, Pa, 0.5), Pa.clone().add(V(0, 0.001, 0))], t => [0.0285 - 0.0075 * t * (2 - t) - 0.002 * t, 0.0064 - 0.0006 * t], V(1, 0, 0), 14, 12),
+    staticSweep([Pa.clone().add(V(0, -0.001, 0)), lerpV(Pa, Px, 0.35), lerpV(Pa, Px, 0.7), Px], t => [0.0118 + 0.0052 * Math.sin(Math.PI * Math.pow(t, 0.8)) * 0.85 + 0.0016 * t, 0.0050 - 0.0004 * t], V(1, 0, 0), 24, 12),
+    ...bumps,
   ]), st, 'bone');
+  attachMesh(thorax, staticSweep([Px.clone().add(V(0, 0.002, 0)), lerpV(Px, Pt, 0.5), Pt], t => [0.0078 * (1 - 0.75 * t * t), 0.0030 * (1 - 0.3 * t)], V(1, 0, 0), 8, 10), st, 'cart');
 }
 
 // upper limb bones
