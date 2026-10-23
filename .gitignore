@@ -4,3 +4,4 @@ dist/
 shots/
 .vercel
 node_modules/
+.claude/
