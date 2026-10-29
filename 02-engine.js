@@ -669,63 +669,431 @@ function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an
   }
 }
 
+// ── distance-field mesh cache: the meshes are the same for every load of a build, so after the first visit
+// they come out of IndexedDB instead of being re-meshed (build.mjs stamps SDF_BUILD with a hash of the script)
+const SDF_BUILD = '@@BUILD@@';
+const SDF_CACHE = await (async () => {
+  try {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('kinesis-mesh', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const list = await new Promise((res, rej) => { const q = db.transaction('m').objectStore('m').get(SDF_BUILD); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); });
+    return { db, list, fresh: [], n: 0 };
+  } catch { return { db: null, list: null, fresh: [], n: 0 }; }
+})();
+function sdfCacheSave() {
+  try { const t = SDF_CACHE.db.transaction('m', 'readwrite').objectStore('m'); t.clear(); t.put(SDF_CACHE.fresh, SDF_BUILD); } catch { /* storage blocked: mesh again next time */ }
+}
+function headSurface(f, X, Y, Z) {
+  const n = SDF_CACHE.n++, c = SDF_CACHE.list && SDF_CACHE.list[n];
+  if (c) {
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(c.p, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(c.n, 3)); geo.setIndex(new THREE.BufferAttribute(c.i, 1));
+    return geo;
+  }
+  const geo = meshField(f, X, Y, Z);
+  if (SDF_CACHE.db && !SDF_CACHE.list) {
+    SDF_CACHE.fresh[n] = { p: geo.attributes.position.array.slice(), n: geo.attributes.normal.array.slice(), i: Uint32Array.from(geo.index.array) };
+    if (n === 0) setTimeout(sdfCacheSave, 4000);
+  }
+  return geo;
+}
+
+// ── pelvis and lower-limb bones as distance fields (world metres, left side +x; the right side is the mirror image)
+// Built on the joint centres the rig already uses (hip H, knee K), so the mechanics are unchanged.
+function triSet(list) {   // precompute triangles [a, b, c] for sheetDist
+  return list.map(([a, b, c]) => {
+    const ba = b.clone().sub(a), cb = c.clone().sub(b), ac = a.clone().sub(c), n = ba.clone().cross(ac);
+    return { a, b, c, ba, cb, ac, n, nba: ba.clone().cross(n), ncb: cb.clone().cross(n), nac: ac.clone().cross(n), ba2: ba.lengthSq(), cb2: cb.lengthSq(), ac2: ac.lengthSq(), n2: n.lengthSq() };
+  });
+}
+function segD2(ux, uy, uz, px, py, pz, l2) { const h = Math.min(1, Math.max(0, (ux * px + uy * py + uz * pz) / l2)); return (ux * h - px) ** 2 + (uy * h - py) ** 2 + (uz * h - pz) ** 2; }
+function sheetDist(x, y, z, T) {   // unsigned distance to a set of triangles (Quilez)
+  let best = 1e9;
+  for (const t of T) {
+    const pax = x - t.a.x, pay = y - t.a.y, paz = z - t.a.z, pbx = x - t.b.x, pby = y - t.b.y, pbz = z - t.b.z, pcx = x - t.c.x, pcy = y - t.c.y, pcz = z - t.c.z;
+    const s1 = Math.sign(t.nba.x * pax + t.nba.y * pay + t.nba.z * paz), s2 = Math.sign(t.ncb.x * pbx + t.ncb.y * pby + t.ncb.z * pbz), s3 = Math.sign(t.nac.x * pcx + t.nac.y * pcy + t.nac.z * pcz);
+    let d;
+    if (s1 + s2 + s3 < 2) d = Math.min(segD2(t.ba.x, t.ba.y, t.ba.z, pax, pay, paz, t.ba2), segD2(t.cb.x, t.cb.y, t.cb.z, pbx, pby, pbz, t.cb2), segD2(t.ac.x, t.ac.y, t.ac.z, pcx, pcy, pcz, t.ac2));
+    else { const q = t.n.x * pax + t.n.y * pay + t.n.z * paz; d = q * q / t.n2; }
+    if (d < best) best = d;
+  }
+  return Math.sqrt(best);
+}
+function roundBox(x, y, z, cx, cy, cz, bx, by, bz, r) {
+  const qx = Math.abs(x - cx) - bx + r, qy = Math.abs(y - cy) - by + r, qz = Math.abs(z - cz) - bz + r;
+  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
+}
+function tarsalGeo(c, r) {   // a small tarsal as a rounded block
+  const m = Math.min(...r) * 0.6, e = 0.003;
+  return headSurface((x, y, z) => roundBox(x, y, z, c.x, c.y, c.z, r[0], r[1], r[2], m), headAxis(c.x - r[0] - e, c.x + r[0] + e, 0.0011), headAxis(c.y - r[1] - e, c.y + r[1] + e, 0.0011), headAxis(c.z - r[2] - e, c.z + r[2] + e, 0.0011));
+}
+function mirrorGeo(g) {   // left-side geometry to the right side
+  const m = g.clone(); m.scale(-1, 1, 1);
+  const ix = m.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
+  m.computeVertexNormals(); return m;
+}
+const LL_GEO = {};
+function llGeo(name, s) {
+  if (!LL_GEO[name]) LL_GEO[name] = LL_BUILD[name]();
+  return s > 0 ? LL_GEO[name].clone() : mirrorGeo(LL_GEO[name]);
+}
+const LL_BUILD = {
+  hipBone() {
+    const H = V(0.085, 0.92, 0.01), cupN = V(0.8, -0.35, 0.45).normalize();
+    const crest = new THREE.CatmullRomCurve3([V(0.122, 1.02, 0.068), V(0.148, 1.052, 0.022), V(0.149, 1.064, -0.028), V(0.105, 1.056, -0.064), V(0.05, 1.03, -0.074)]);
+    const hub = V(0.097, 0.952, -0.004), cp = crest.getPoints(14), fan = [];
+    for (let i = 0; i < cp.length - 1; i++) fan.push([hub, cp[i], cp[i + 1]]);
+    fan.push([hub, cp[cp.length - 1], V(0.052, 0.992, -0.066)]);   // down the posterior border to the posterior inferior spine
+    fan.push([hub, V(0.1, 0.945, 0.04), cp[0]]);                     // and the anterior border down to the acetabulum
+    const T = triSet(fan), C = cp.flatMap(p => [p.x, p.y, p.z, 0.0068]), ac = H.clone().addScaledVector(cupN, -0.011);
+    const f = (x, y, z) => {
+      const dh = Math.hypot(x - hub.x, y - hub.y, z - hub.z);
+      let d = sheetDist(x, y, z, T) - (0.0035 + 0.009 * Math.max(0, 1 - dh / 0.06));          // ilium: thin in the fossa, thick by the acetabulum
+      d = headSmin(d, headChain(x, y, z, C), 0.008);                                            // iliac crest
+      d = headSmin(d, headEll(x, y, z, 0.122, 1.02, 0.066, 0.008, 0.008, 0.008), 0.006);       // anterior superior spine
+      d = headSmin(d, headChain(x, y, z, [0.122, 1.02, 0.066, 0.0055, 0.114, 0.996, 0.06, 0.0048, 0.112, 0.976, 0.058, 0.0065, 0.1, 0.945, 0.042, 0.01]), 0.008);   // anterior border, inferior spine
+      d = headSmin(d, headChain(x, y, z, [0.05, 1.03, -0.074, 0.008, 0.052, 0.992, -0.066, 0.009, 0.075, 0.96, -0.035, 0.011]), 0.01);   // posterior border, auricular part
+      d = headSmin(d, headEll(x, y, z, ac.x, ac.y, ac.z, 0.0345, 0.0345, 0.0345), 0.012);    // acetabulum
+      d = headSmin(d, headChain(x, y, z, [0.078, 0.925, 0.036, 0.0095, 0.05, 0.905, 0.058, 0.008, 0.024, 0.888, 0.07, 0.008]), 0.008);   // superior pubic ramus
+      d = headSmin(d, headEll(x, y, z, 0.017, 0.878, 0.071, 0.0085, 0.019, 0.011), 0.008);     // pubic body
+      d = headSmin(d, headChain(x, y, z, [0.018, 0.866, 0.066, 0.0062, 0.036, 0.858, 0.034, 0.0065, 0.058, 0.852, -0.022, 0.0075]), 0.008);   // inferior ramus
+      d = headSmin(d, headChain(x, y, z, [0.084, 0.91, -0.008, 0.0145, 0.064, 0.862, -0.036, 0.011]), 0.012);   // ischium
+      d = headSmin(d, headEll(x, y, z, 0.062, 0.856, -0.038, 0.012, 0.017, 0.012), 0.008);     // ischial tuberosity
+      d = headSmin(d, headCap(x, y, z, 0.072, 0.9, -0.03, 0.06, 0.896, -0.05, 0.005, 0.0025), 0.005);   // ischial spine
+      d = headSmax(d, -(Math.hypot(x - H.x, y - H.y, z - H.z) - 0.0262), 0.003);               // socket for the femoral head
+      return d;
+    };
+    return headSurface(f, headAxis(0.0, 0.17, 0.0025), headAxis(0.83, 1.08, 0.0025), headAxis(-0.095, 0.095, 0.0025));
+  },
+  sacrum() {
+    const rows = [0, 1, 2, 3, 4].map(k => ({ y: 1.0 - k * 0.018, z: -0.056 - k * 0.007 - 0.0016 * k * k, w: 0.05 - k * 0.0085 }));
+    const tris = [];
+    for (let k = 0; k < 4; k++) {
+      const a = rows[k], b = rows[k + 1];
+      const A0 = V(-a.w, a.y, a.z - 0.006), A1 = V(0, a.y, a.z), A2 = V(a.w, a.y, a.z - 0.006), B0 = V(-b.w, b.y, b.z - 0.004), B1 = V(0, b.y, b.z), B2 = V(b.w, b.y, b.z - 0.004);
+      tris.push([A0, A1, B1], [A0, B1, B0], [A1, A2, B2], [A1, B2, B1]);
+    }
+    const T = triSet(tris);
+    const f = (x, y, z) => {
+      const ax = Math.abs(x), u = clamp((1.0 - y) / 0.072, 0, 1);
+      let d = sheetDist(x, y, z, T) - (0.0145 - 0.009 * u);
+      d = headSmin(d, headEll(ax, y, z, 0, 1.006, -0.05, 0.026, 0.009, 0.018), 0.008);          // S1 body, promontory
+      d = headSmin(d, headEll(ax, y, z, 0.046, 1.0, -0.062, 0.02, 0.014, 0.017), 0.012);        // alae, auricular surfaces
+      d = headSmin(d, headChain(ax, y, z, [0, 1.004, -0.078, 0.0045, 0, 0.94, -0.1, 0.0035]), 0.004);   // median sacral crest
+      for (let k = 0; k < 4; k++) {   // anterior sacral foramina
+        const yk = 0.991 - k * 0.018, zk = -0.06 - k * 0.0075 - 0.0016 * (k + 0.5) ** 2, xk = 0.017 - k * 0.0012, rk = 0.0038 - k * 0.0004;
+        d = headSmax(d, -headCap(ax, y, z, xk, yk, zk - 0.03, xk, yk, zk + 0.03, rk, rk), 0.002);
+      }
+      return d;
+    };
+    return headSurface(f, headAxis(-0.075, 0.075, 0.0022), headAxis(0.9, 1.022, 0.0022), headAxis(-0.13, -0.025, 0.0022));
+  },
+  femur() {
+    const f = (x, y, z) => {
+      let d = headEll(x, y, z, 0.085, 0.92, 0.01, 0.0235, 0.0235, 0.0235);                       // head
+      d = headSmin(d, headCap(x, y, z, 0.093, 0.915, 0.008, 0.124, 0.893, 0.0, 0.0148, 0.0175), 0.008);   // neck
+      d = headSmin(d, headEll(x, y, z, 0.137, 0.902, -0.008, 0.0155, 0.024, 0.02), 0.012);      // greater trochanter
+      d = headSmin(d, headCap(x, y, z, 0.133, 0.893, -0.019, 0.104, 0.852, -0.017, 0.0068, 0.0068), 0.008);   // intertrochanteric crest
+      d = headSmin(d, headEll(x, y, z, 0.101, 0.852, -0.016, 0.0085, 0.0095, 0.0085), 0.007);   // lesser trochanter
+      d = headSmin(d, headChain(x, y, z, [0.128, 0.885, 0.0, 0.0172, 0.118, 0.8, 0.005, 0.0146, 0.108, 0.7, 0.007, 0.0136, 0.1, 0.62, 0.003, 0.0145, 0.094, 0.565, -0.003, 0.019]), 0.012);   // shaft, bowed forwards
+      d = headSmin(d, headCap(x, y, z, 0.117, 0.8, -0.011, 0.1, 0.61, -0.012, 0.0045, 0.0045), 0.006);   // linea aspera
+      d = headSmin(d, headEll(x, y, z, 0.09, 0.525, -0.003, 0.036, 0.03, 0.025), 0.016);        // metaphysis
+      d = headSmin(d, headEll(x, y, z, 0.068, 0.5, -0.008, 0.0205, 0.024, 0.027), 0.01);         // medial condyle
+      d = headSmin(d, headEll(x, y, z, 0.112, 0.501, -0.008, 0.0195, 0.023, 0.026), 0.01);       // lateral condyle
+      d = headSmin(d, headEll(x, y, z, 0.058, 0.512, -0.004, 0.008, 0.009, 0.009), 0.006);       // epicondyles
+      d = headSmin(d, headEll(x, y, z, 0.122, 0.512, -0.004, 0.007, 0.008, 0.008), 0.006);
+      d = headSmax(d, -headCap(x, y, z, 0.09, 0.545, 0.034, 0.09, 0.49, 0.02, 0.0085, 0.0085), 0.006);    // patellar groove
+      d = headSmax(d, -headCap(x, y, z, 0.09, 0.482, -0.04, 0.09, 0.498, 0.002, 0.0085, 0.009), 0.004);   // intercondylar notch
+      return d;
+    };
+    return headSurface(f, headAxis(0.035, 0.165, 0.0025), headAxis(0.465, 0.95, 0.0025), headAxis(-0.05, 0.05, 0.0025));
+  },
+  talus() {
+    const f = (x, y, z) => {
+      let d = roundBox(x, y, z, 0.08, 0.069, 0.0, 0.0145, 0.012, 0.018, 0.007);              // body
+      d = headSmin(d, headEll(x, y, z, 0.08, 0.074, 0.0, 0.0135, 0.0095, 0.019), 0.006);       // trochlea, domed under the tibia
+      d = headSmin(d, headCap(x, y, z, 0.079, 0.064, 0.012, 0.076, 0.06, 0.029, 0.0085, 0.0085), 0.006);   // neck
+      d = headSmin(d, headEll(x, y, z, 0.075, 0.058, 0.034, 0.0115, 0.0098, 0.0088), 0.005);   // head
+      return d;
+    };
+    return headSurface(f, headAxis(0.055, 0.105, 0.0015), headAxis(0.04, 0.09, 0.0015), headAxis(-0.025, 0.05, 0.0015));
+  },
+  calcaneus() {
+    const f = (x, y, z) => {
+      let d = roundBox(x, y, z, 0.083, 0.039, -0.022, 0.0135, 0.0155, 0.034, 0.008);         // body
+      d = headSmin(d, headEll(x, y, z, 0.083, 0.034, -0.057, 0.0155, 0.02, 0.013), 0.01);       // tuber (heel)
+      d = headSmin(d, headCap(x, y, z, 0.072, 0.05, -0.014, 0.062, 0.05, -0.006, 0.0055, 0.005), 0.006);   // sustentaculum tali
+      d = headSmin(d, headEll(x, y, z, 0.091, 0.036, 0.012, 0.011, 0.011, 0.01), 0.008);       // anterior process
+      return d;
+    };
+    return headSurface(f, headAxis(0.055, 0.112, 0.0016), headAxis(0.008, 0.07, 0.0016), headAxis(-0.08, 0.03, 0.0016));
+  },
+  tibia() {
+    const f = (x, y, z) => {
+      let d = headEll(x, y, z, 0.09, 0.463, -0.003, 0.04, 0.013, 0.028);                       // plateau
+      d = headSmin(d, headEll(x, y, z, 0.071, 0.466, -0.002, 0.022, 0.012, 0.025), 0.008);       // medial condyle
+      d = headSmin(d, headEll(x, y, z, 0.11, 0.464, -0.005, 0.02, 0.012, 0.022), 0.008);         // lateral condyle
+      d = headSmax(d, y - 0.476, 0.004);                                                          // flat top
+      d = headSmax(d, -headEll(x, y, z, 0.071, 0.503, -0.002, 0.03, 0.028, 0.03), 0.003);        // shallow condylar facets
+      d = headSmax(d, -headEll(x, y, z, 0.11, 0.503, -0.004, 0.028, 0.028, 0.028), 0.003);
+      d = headSmin(d, headEll(x, y, z, 0.09, 0.478, -0.003, 0.004, 0.006, 0.008), 0.003);        // intercondylar eminence
+      d = headSmin(d, headEll(x, y, z, 0.092, 0.43, 0.026, 0.009, 0.014, 0.007), 0.008);         // tuberosity
+      d = headSmin(d, headChain(x, y, z, [0.09, 0.445, -0.003, 0.022, 0.088, 0.39, 0.0, 0.0165, 0.085, 0.3, 0.002, 0.0132, 0.082, 0.18, 0.0, 0.0124, 0.08, 0.115, -0.004, 0.0155]), 0.02);    // shaft
+      d = headSmin(d, headCap(x, y, z, 0.092, 0.41, 0.017, 0.085, 0.15, 0.011, 0.005, 0.0045), 0.007);   // anterior border
+      d = headSmin(d, headEll(x, y, z, 0.079, 0.094, -0.005, 0.023, 0.014, 0.021), 0.012);      // distal end
+      d = headSmin(d, headEll(x, y, z, 0.062, 0.076, -0.003, 0.007, 0.014, 0.009), 0.006);       // medial malleolus
+      return d;
+    };
+    return headSurface(f, headAxis(0.04, 0.14, 0.0025), headAxis(0.055, 0.49, 0.0025), headAxis(-0.04, 0.05, 0.0025));
+  },
+};
+
 // sacrum, coccyx, hip bones
 {
   const st = boneStruct('sacrum', 'sacrum', BONES.sacrum, 'core', 'C');
-  const gs = [];
-  for (let k = 0; k < 5; k++) gs.push(ell(0.046 - k * 0.0075, 0.012, 0.016 - k * 0.0015, V(0, 1.0 - k * 0.018, -0.056 - k * 0.007 - 0.0016 * k * k), 14));
-  gs.push(cyl(V(0, 1.004, -0.055), V(0.056, 0.998, -0.062), 0.013, 0.012), cyl(V(0, 1.004, -0.055), V(-0.056, 0.998, -0.062), 0.013, 0.012));
-  attachMesh(pelvisF, merge(gs), st, 'bone');
+  attachMesh(pelvisF, llGeo('sacrum', 1), st, 'bone');
   const cc = boneStruct('coccyx', 'coccyx', BONES.coccyx, 'core', 'C');
   const cg = []; for (let k = 0; k < 4; k++) cg.push(ell(0.0065 - k * 0.001, 0.005, 0.0055 - k * 0.0007, V(0, 0.912 - k * 0.009, -0.092 + k * 0.004), 10));
   attachMesh(pelvisF, merge(cg), cc, 'bone');
   for (const sd of SIDES) {
     const s = sd.s, H = POINTS[sd.k].H;
     const hb = boneStruct(`hipBone.${sd.k}`, 'hipBone', BONES.hipBone, 'core', sd.k);
-    const wing = ell(0.011, 0.056, 0.07, V(0, 0, 0), 20);
-    wing.rotateZ(-s * 0.28); wing.rotateY(-s * 0.62); wing.translate(0.112 * s, 1.005, -0.006);
-    const crest = staticSweep([V(0.122 * s, 1.02, 0.068), V(0.148 * s, 1.052, 0.022), V(0.149 * s, 1.064, -0.028), V(0.105 * s, 1.056, -0.064), V(0.048 * s, 1.032, -0.074)], () => [0.0065, 0.0075], V(0, 1, 0), 20, 8);
-    attachMesh(pelvisF, merge([
-      wing, crest,
-      torusAt(H, 0.026, 0.0062, V(0.8 * s, -0.35, 0.45)),
-      cyl(V(0.11 * s, 0.982, 0.0), V(0.094 * s, 0.936, 0.008), 0.016, 0.017),
-      cyl(V(0.08 * s, 0.915, 0.035), V(0.022 * s, 0.885, 0.072), 0.0085, 0.0075),
-      ell(0.008, 0.018, 0.01, V(0.015 * s, 0.879, 0.072), 10),
-      cyl(V(0.085 * s, 0.905, -0.012), V(0.062 * s, 0.86, -0.038), 0.011, 0.011),
-      ell(0.011, 0.016, 0.011, V(0.062 * s, 0.858, -0.038), 12),
-      staticSweep([V(0.06 * s, 0.858, -0.03), V(0.036 * s, 0.86, 0.034), V(0.018 * s, 0.872, 0.066)], () => [0.006, 0.006], V(0, 1, 0), 10, 8),
-      ell(0.007, 0.007, 0.007, V(0.122 * s, 1.02, 0.068), 10), ell(0.006, 0.006, 0.006, V(0.112 * s, 0.975, 0.058), 10),
-    ]), hb, 'bone');
+    attachMesh(pelvisF, llGeo('hipBone', s), hb, 'bone');
   }
 }
 
 // skull, mandible
+// The head is built from signed-distance fields (smooth unions of landmark-placed solids) turned into meshes by
+// surface nets, so the cranium, orbits, nasal aperture, cheekbones and jaw blend like real bone instead of egg shapes.
+// Landmarks are metres relative to the atlanto-occipital centre AO (+x patient's left, +y up, +z anterior; fields use |x|).
+// Sources: ANSUR II / Gordon 1988 (head length 195-197, breadth 152, bizygomatic 143, bitragion 145, nose 50 x 35, ear 62 mm),
+// Howells / Martin craniometry (GOL 185, XCB 140, BBH 135, ba-n 100, n-pr 70, bigonial 100, bicondylar 122, ramus 62 mm).
+function headSmin(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
+function headSmax(a, b, k) { return -headSmin(-a, -b, k); }
+function headEll(x, y, z, cx, cy, cz, rx, ry, rz) {
+  const px = (x - cx) / rx, py = (y - cy) / ry, pz = (z - cz) / rz;
+  const k0 = Math.sqrt(px * px + py * py + pz * pz), qx = px / rx, qy = py / ry, qz = pz / rz, k1 = Math.sqrt(qx * qx + qy * qy + qz * qz);
+  return k1 < 1e-9 ? -Math.min(rx, ry, rz) : k0 * (k0 - 1) / k1;
+}
+// tapered capsule from a to b (radius ra to rb)
+function headCap(x, y, z, ax, ay, az, bx, by, bz, ra, rb) {
+  const px = x - ax, py = y - ay, pz = z - az, dx = bx - ax, dy = by - ay, dz = bz - az;
+  const h = Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz)));
+  const ex = px - dx * h, ey = py - dy * h, ez = pz - dz * h;
+  return Math.sqrt(ex * ex + ey * ey + ez * ez) - (ra + (rb - ra) * h);
+}
+// polyline of capsules, c = [x, y, z, r, x, y, z, r, ...]; sx, sy, sz squash the section (flat bars); k blends the segments
+function headChain(x, y, z, c, sx = 1, sy = 1, sz = 1, k = 0) {
+  let d = 1e9;
+  for (let i = 0; i + 7 < c.length; i += 4) {
+    const t = headCap(x * sx, y * sy, z * sz, c[i] * sx, c[i + 1] * sy, c[i + 2] * sz, c[i + 4] * sx, c[i + 5] * sy, c[i + 6] * sz, c[i + 3], c[i + 7]);
+    d = k > 0 ? headSmin(d, t, k) : Math.min(d, t);
+  }
+  return d;
+}
+function headPoly(py, pz, P) {   // 2D polygon distance, P = [z0, y0, z1, y1, ...]
+  let d = (py - P[1]) * (py - P[1]) + (pz - P[0]) * (pz - P[0]), s = 1;
+  for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
+    const ez = P[j] - P[i], ey = P[j + 1] - P[i + 1], wz = pz - P[i], wy = py - P[i + 1];
+    const h = Math.min(1, Math.max(0, (wz * ez + wy * ey) / (ez * ez + ey * ey))), bz = wz - ez * h, by = wy - ey * h;
+    d = Math.min(d, bz * bz + by * by);
+    const c1 = pz >= P[i], c2 = pz < P[j], c3 = ez * wy > ey * wz;
+    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
+  }
+  return s * Math.sqrt(d);
+}
+function headAxis(lo, hi, st) { const n = Math.max(2, Math.round((hi - lo) / st)), a = []; for (let i = 0; i <= n; i++) a.push(lo + (hi - lo) * i / n); return a; }
+// surface nets on a rectilinear grid: one vertex per cell the surface crosses, pulled onto the field, normals from its gradient
+function meshField(f, X, Y, Z) {
+  const nx = X.length, ny = Y.length, nz = Z.length, F = new Float32Array(nx * ny * nz), nI = nx - 1, nJ = ny - 1;
+  // narrow band: sample a grid 2x coarser first and skip blocks whose corners all sit well clear of the surface
+  const C = 2, coarse = n => { const r = []; for (let i = 0; i < n; i += C) r.push(i); if (r[r.length - 1] !== n - 1) r.push(n - 1); return r; };
+  const IX = coarse(nx), IY = coarse(ny), IZ = coarse(nz), cx = IX.length, cy = IY.length, G = new Float32Array(cx * cy * IZ.length);
+  for (let c = 0, q = 0; c < IZ.length; c++) for (let b = 0; b < cy; b++) for (let a = 0; a < cx; a++, q++) G[q] = f(X[IX[a]], Y[IY[b]], Z[IZ[c]]);
+  const band = 1.1 * C * Math.max(X[1] - X[0], Y[1] - Y[0], Z[1] - Z[0]) * 1.733, done = new Uint8Array(nx * ny * nz);
+  for (let c = 0; c < IZ.length - 1; c++) for (let b = 0; b < cy - 1; b++) for (let a = 0; a < cx - 1; a++) {
+    let lo = Infinity, neg = 0;
+    for (let o = 0; o < 8; o++) { const g = G[((c + (o >> 2)) * cy + b + ((o >> 1) & 1)) * cx + a + (o & 1)]; lo = Math.min(lo, Math.abs(g)); if (g < 0) neg++; }
+    const far = lo > band && (neg === 0 || neg === 8), fill = neg ? -band : band;
+    for (let k = IZ[c]; k <= IZ[c + 1]; k++) for (let j = IY[b]; j <= IY[b + 1]; j++) for (let i = IX[a]; i <= IX[a + 1]; i++) {
+      const q = (k * ny + j) * nx + i; if (done[q]) continue;
+      if (far) F[q] = fill; else { F[q] = f(X[i], Y[j], Z[k]); done[q] = 1; }
+    }
+  }
+  const cell = new Int32Array(nI * nJ * (nz - 1)).fill(-1), P = [], v = new Float32Array(8);
+  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < nJ; j++) for (let i = 0; i < nI; i++) {
+    let m = 0;
+    for (let c = 0; c < 8; c++) { v[c] = F[((k + (c >> 2)) * ny + j + ((c >> 1) & 1)) * nx + i + (c & 1)]; if (v[c] < 0) m++; }
+    if (m === 0 || m === 8) continue;
+    let sx = 0, sy = 0, sz = 0, n = 0;
+    for (const [a, b] of E) {
+      if ((v[a] < 0) === (v[b] < 0)) continue;
+      const t = v[a] / (v[a] - v[b]), xa = X[i + (a & 1)], ya = Y[j + ((a >> 1) & 1)], za = Z[k + (a >> 2)], xb = X[i + (b & 1)], yb = Y[j + ((b >> 1) & 1)], zb = Z[k + (b >> 2)];
+      sx += xa + (xb - xa) * t; sy += ya + (yb - ya) * t; sz += za + (zb - za) * t; n++;
+    }
+    cell[(k * nJ + j) * nI + i] = P.length / 3; P.push(sx / n, sy / n, sz / n);
+  }
+  const idx = [], ci = (i, j, k) => cell[(k * nJ + j) * nI + i];
+  const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d); };
+  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+    const s0 = F[(k * ny + j) * nx + i] < 0;
+    if (s0 !== (F[(k * ny + j) * nx + i + 1] < 0)) quad(ci(i, j - 1, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i, j - 1, k), !s0);
+    if (s0 !== (F[(k * ny + j + 1) * nx + i] < 0)) quad(ci(i - 1, j, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i - 1, j, k), !s0);
+    if (s0 !== (F[((k + 1) * ny + j) * nx + i] < 0)) quad(ci(i - 1, j - 1, k), ci(i, j - 1, k), ci(i, j, k), ci(i - 1, j, k), !s0);
+  }
+  const e = 0.0005, N = new Float32Array(P.length);
+  for (let q = 0; q < P.length; q += 3) {
+    let x = P[q], y = P[q + 1], z = P[q + 2];
+    // cell-average vertices sit a little inside convex edges: one gradient step pulls them onto the true surface
+    const d = f(x, y, z), gx = f(x + e, y, z) - f(x - e, y, z), gy = f(x, y + e, z) - f(x, y - e, z), gz = f(x, y, z + e) - f(x, y, z - e);
+    const g2 = gx * gx + gy * gy + gz * gz, gl = Math.sqrt(g2) || 1;
+    if (g2 > 1e-12) { const s = Math.max(-0.0012, Math.min(0.0012, d)) * 2 * e / g2 * 0.9; x -= gx * s; y -= gy * s; z -= gz * s; }
+    P[q] = x; P[q + 1] = y; P[q + 2] = z;
+    N[q] = gx / gl; N[q + 1] = gy / gl; N[q + 2] = gz / gl;
+  }
+  for (let t = 0; t < idx.length; t += 3) {   // wind every triangle to face along the field gradient
+    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
+    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    if (nx * (N[a] + N[b] + N[c]) + ny * (N[a + 1] + N[b + 1] + N[c + 1]) + nz * (N[a + 2] + N[b + 2] + N[c + 2]) < 0) { const s = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = s; }
+  }
+  const nb = Array.from({ length: P.length / 3 }, () => new Set());   // Taubin smoothing: irons out grid ripple without shrinking
+  for (let t = 0; t < idx.length; t += 3) for (let a = 0; a < 3; a++) { nb[idx[t + a]].add(idx[t + (a + 1) % 3]); nb[idx[t + a]].add(idx[t + (a + 2) % 3]); }
+  const Q = new Float32Array(P.length);
+  for (let it = 0; it < 6; it++) {
+    const lam = it % 2 ? -0.53 : 0.5;
+    for (let q = 0; q < nb.length; q++) {
+      let sx = 0, sy = 0, sz = 0; const n = nb[q].size;
+      for (const r of nb[q]) { sx += P[r * 3]; sy += P[r * 3 + 1]; sz += P[r * 3 + 2]; }
+      Q[q * 3] = n ? P[q * 3] + lam * (sx / n - P[q * 3]) : P[q * 3];
+      Q[q * 3 + 1] = n ? P[q * 3 + 1] + lam * (sy / n - P[q * 3 + 1]) : P[q * 3 + 1];
+      Q[q * 3 + 2] = n ? P[q * 3 + 2] + lam * (sz / n - P[q * 3 + 2]) : P[q * 3 + 2];
+    }
+    for (let q = 0; q < P.length; q++) P[q] = Q[q];
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+// ── skull: neurocranium + face (fields in AO-local metres)
+function headSkullField(x, y, z) {
+  const ax = Math.abs(x);
+  const yy = y - 0.075 * z, fw = 1 - 0.17 * smooth(-0.02, 0.085, z);
+  let d = headEll(ax / fw, yy, z, 0, 0.098, -0.012, 0.0695, 0.075, 0.092);                 // vault: XCB 140, GOL 185
+  d = headSmin(d, headEll(ax, y, z, 0, 0.082, 0.022, 0.044, 0.05, 0.066), 0.014);          // frontal squama
+  const base = Math.max(0.004 - y, (0.004 + 0.55 * (z - 0.004) - y) / 1.141, (0.004 + 0.8 * (-0.029 - z) - y) / 1.281, (-0.006 + 0.5 * ax - y) / 1.118);
+  d = headSmax(d, base, 0.006);                                                              // flat-ish cranial base, rising to the sides and front
+  d = headSmin(d, headEll(ax, y, z, 0.038, 0.046, -0.012, 0.027, 0.021, 0.033), 0.01);     // temporal bone (petrous + mastoid body)
+  // brow ridges, glabella
+  d = headSmin(d, headChain(ax, y, z, [0.008, 0.0895, 0.0845, 0.0075, 0.03, 0.0925, 0.0825, 0.0065, 0.05, 0.0835, 0.0685, 0.0055]), 0.008);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.089, 0.081, 0.011, 0.0085, 0.0065), 0.006);
+  // lateral orbital rim -> cheekbone, infraorbital rim, maxilla
+  d = headSmin(d, headChain(ax, y, z, [0.05, 0.082, 0.066, 0.0055, 0.0485, 0.06, 0.07, 0.0065, 0.044, 0.046, 0.071, 0.009]), 0.008);
+  d = headSmin(d, headEll(ax, y, z, 0.041, 0.046, 0.06, 0.0165, 0.0145, 0.018), 0.008);
+  d = headSmin(d, headChain(ax, y, z, [0.046, 0.05, 0.073, 0.0048, 0.033, 0.0495, 0.0785, 0.005, 0.018, 0.052, 0.079, 0.0062]), 0.006);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.028, 0.054, 0.031, 0.026, 0.027), 0.01);          // maxilla
+  d = headSmin(d, headEll(ax, y, z, 0.027, 0.02, 0.02, 0.011, 0.016, 0.014), 0.008);      // maxillary tuberosity / infratemporal
+  d = headSmin(d, headChain(ax, y, z, [0.022, 0.032, 0.022, 0.005, 0.0235, 0.004, 0.012, 0.0045]), 0.006);    // pterygoid plate
+  d = headSmin(d, headChain(ax, y, z, [0.0125, 0.052, 0.079, 0.0062, 0.0115, 0.0765, 0.0815, 0.0062]), 0.006);  // frontal process of maxilla
+  d = headSmin(d, headChain(ax, y, z, [0, 0.0765, 0.0825, 0.0062, 0, 0.06, 0.0935, 0.0058], 0.55, 1, 1), 0.005);  // nasal bones
+  d = headSmin(d, headEll(ax, y, z, 0, 0.026, 0.0835, 0.0045, 0.0045, 0.0045), 0.004);    // anterior nasal spine
+  // alveolar process of the maxilla, hard palate
+  d = headSmin(d, headChain(ax, y, z, [0, 0.021, 0.0815, 0.0072, 0.01, 0.021, 0.0745, 0.0072, 0.02, 0.021, 0.0565, 0.0072, 0.0275, 0.021, 0.0335, 0.0072], 1, 0.55, 1), 0.004);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.011, 0.055, 0.026, 0.0055, 0.032), 0.004);
+  // zygomatic arch (flat bar), mastoid process, styloid
+  d = headSmin(d, headChain(ax, y, z, [0.05, 0.05, 0.068, 0.0045, 0.0655, 0.054, 0.046, 0.0045, 0.0675, 0.0545, 0.025, 0.0045, 0.064, 0.049, 0.004, 0.0045], 1, 0.62, 1), 0.004);
+  d = headSmin(d, headChain(ax, y, z, [0.047, 0.036, -0.014, 0.0105, 0.0465, 0.004, -0.009, 0.0055]), 0.008);
+  d = headSmin(d, headChain(ax, y, z, [0.034, 0.024, 0.002, 0.0028, 0.033, -0.01, 0.011, 0.0016]), 0.003);
+  // occipital: external protuberance, condyles
+  d = headSmin(d, headEll(ax, y, z, 0, 0.058, -0.098, 0.008, 0.005, 0.004), 0.006);
+  d = headSmin(d, headEll(ax, y, z, 0.0108, 0.0, 0.0, 0.0065, 0.0045, 0.0105), 0.004);
+  // cavities: orbit (tapered cone, axis 23 deg medial-posterior), piriform aperture, foramen magnum, ear canal
+  const dx = ax - 0.0325, dz = z - 0.081, w = -0.39 * dx - 0.92 * dz, u = 0.92 * dx - 0.39 * dz, v = y - 0.067;
+  const s = 1 - 0.62 * smooth(0, 0.048, w), e = (Math.sqrt((u / 0.0205) ** 2 + (v / 0.0165) ** 2) / s - 1) * 0.0165 * s;
+  d = headSmax(d, -Math.max(e, w - 0.04), 0.0035);
+  const hw = 0.0115 - 0.0065 * smooth(0.034, 0.056, y), pe = Math.sqrt((ax / hw) ** 2 + ((y - 0.0425) / 0.0165) ** 2) - 1;
+  d = headSmax(d, -Math.max(pe * 0.0095, 0.052 - z), 0.0025);
+  const fm = Math.sqrt((ax / 0.0125) ** 2 + ((z + 0.0135) / 0.0155) ** 2) - 1;
+  d = headSmax(d, -Math.max(fm * 0.012, y - 0.02), 0.002);
+  d = headSmax(d, -headCap(ax, y, z, 0.0725, 0.05, -0.004, 0.05, 0.0505, -0.003, 0.0042, 0.0042), 0.0015);
+  return d;
+}
+
+// ── head skin: soft tissue over the skull, with the features that read as a face (fields in AO-local metres)
+function headSkinField(x, y, z) {
+  const ax = Math.abs(x);
+  const yy = y - 0.075 * z, fw = 1 - 0.17 * smooth(-0.02, 0.085, z);
+  let d = headEll(ax / fw, yy, z, 0, 0.098, -0.012, 0.0755, 0.081, 0.098);                 // scalp over the vault, ~6 mm
+  d = headSmin(d, headEll(ax, y, z, 0, 0.082, 0.026, 0.05, 0.056, 0.07), 0.016);            // forehead
+  d = headSmin(d, headEll(ax, y, z, 0, 0.042, 0.052, 0.058, 0.05, 0.048), 0.02);            // midface over the maxilla and cheekbones
+  d = headSmin(d, headEll(ax, y, z, 0.046, 0.034, 0.05, 0.024, 0.03, 0.03), 0.014);         // cheeks
+  d = headSmin(d, headEll(ax, y, z, 0.059, 0.022, 0.006, 0.016, 0.027, 0.025), 0.016);      // masseter bulk
+  d = headSmin(d, headChain(ax, y, z, [0, -0.026, 0.079, 0.0165, 0.026, -0.023, 0.063, 0.016, 0.043, -0.016, 0.026, 0.0155, 0.05, -0.009, -0.004, 0.015, 0.054, 0.02, -0.004, 0.012], 1, 0.8, 1, 0.01), 0.02);   // jaw line and chin
+  d = headSmin(d, headEll(ax, y, z, 0, -0.03, 0.084, 0.02, 0.014, 0.011), 0.01);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.006, 0.07, 0.034, 0.026, 0.026), 0.014);          // mouth region
+  d = headSmin(d, headCap(ax, y, z, 0, 0.03, -0.02, 0, -0.06, -0.01, 0.046, 0.04), 0.03);   // under the jaw, into the neck
+  // nose: bridge to tip, wings
+  d = headSmin(d, headCap(ax * 1.7, y, z, 0, 0.074, 0.094, 0, 0.034, 0.12, 0.004, 0.0085), 0.008);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.035, 0.114, 0.0085, 0.008, 0.0085), 0.008);
+  d = headSmin(d, headEll(ax, y, z, 0.0115, 0.0315, 0.102, 0.0072, 0.0068, 0.0082), 0.009);
+  d = headSmax(d, -headEll(ax, y, z, 0.0062, 0.0255, 0.11, 0.0035, 0.002, 0.004), 0.0015);  // nostrils
+  // lips and the mouth line
+  d = headSmin(d, headEll(ax, y, z, 0, 0.0145, 0.0905, 0.024, 0.0075, 0.0088), 0.007);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.0012, 0.088, 0.021, 0.0078, 0.0088), 0.007);
+  d = headSmax(d, -headEll(ax, y, z, 0, 0.0082, 0.097, 0.025, 0.0011, 0.012), 0.0012);
+  // eyes: hollow under the brow, then the closed lids over the globe
+  d = headSmax(d, -headEll(ax, y, z, 0.033, 0.066, 0.099, 0.019, 0.013, 0.014), 0.008);
+  d = headSmin(d, headEll(ax, y, z, 0.033, 0.0655, 0.077, 0.0128, 0.0118, 0.0128), 0.004);
+  // ears: a tilted plate behind the jaw joint with the bowl of the concha pressed in
+  const ey = (y - 0.052) * 0.96 + (z + 0.004) * 0.28, ez = (z + 0.004) * 0.96 - (y - 0.052) * 0.28;
+  let ear = headEll(ax, ey, ez, 0.074, 0, 0, 0.0075, 0.031, 0.017);
+  ear = headSmax(ear, -headEll(ax, ey, ez, 0.0815, -0.004, 0.002, 0.004, 0.013, 0.008), 0.002);
+  d = headSmin(d, ear, 0.004);
+  return d;
+}
+
+function headMandibleField(x, y, z) {
+  const ax = Math.abs(x);
+  // body: U-shaped bar, deeper at the symphysis, flaring to the angle
+  let d = headChain(ax, y, z, [0, -0.0225, 0.0745, 0.0065, 0.014, -0.0225, 0.071, 0.0065, 0.026, -0.0215, 0.0585, 0.0065, 0.0335, -0.02, 0.038, 0.0065, 0.0405, -0.0165, 0.012, 0.0065, 0.0475, -0.0085, -0.008, 0.0068, 0.0495, -0.006, -0.0125, 0.0068], 1, 0.4545, 1, 0.004);
+  d = headSmin(d, headEll(ax, y, z, 0, -0.0265, 0.078, 0.0175, 0.0105, 0.0085), 0.006);      // chin
+  d = headSmin(d, headEll(ax, y, z, 0.0125, -0.033, 0.0785, 0.0065, 0.0045, 0.005), 0.003);  // mental tubercles
+  // ramus: flat plate between the gonial angle, condyle and coronoid process; leans outward toward the condyle
+  const xp = 0.0495 + 0.0045 * Math.min(1, Math.max(0, (y + 0.01) / 0.05));
+  const w1 = headPoly(y, z, [-0.017, -0.0165, -0.0135, 0.008, -0.0045, 0.03, 0.002, 0.0385, 0.014, 0.0385, 0.0185, 0.0285, 0.0235, 0.0305, 0.0335, 0.046, 0.0285, 0.026, 0.026, 0.004, 0.024, -0.0125]);
+  const w2 = Math.abs(ax - xp) - 0.002;
+  d = headSmin(d, Math.min(Math.max(w1, w2), 0) + Math.sqrt(Math.max(w1, 0) ** 2 + Math.max(w2, 0) ** 2) - 0.0026, 0.006);
+  d = headSmin(d, headEll(ax, y, z, 0.0555, 0.0415, 0.0085, 0.0115, 0.0052, 0.0058), 0.004);  // condylar head
+  return d;
+}
+
 {
   const st = boneStruct('skull', 'skull', BONES.skull, 'head', 'C');
   const hF = FR.C.head, P0 = AO;
-  const teeth = [], lteeth = [];
-  for (let k = 0; k < 14; k++) {
-    const a = (-78 + k * 12) * DEG;
-    teeth.push(ell(0.0035, 0.0055, 0.0035, P0.clone().add(V(Math.sin(a) * 0.029, 0.013, 0.05 + Math.cos(a) * 0.029)), 8));
-    lteeth.push(ell(0.0034, 0.005, 0.0034, P0.clone().add(V(Math.sin(a) * 0.027, 0.003, 0.048 + Math.cos(a) * 0.027)), 8));
-  }
-  attachMesh(hF, merge([
-    ell(0.074, 0.084, 0.094, P0.clone().add(V(0, 0.09, 0.004)), 28),
-    ell(0.048, 0.034, 0.036, P0.clone().add(V(0, 0.036, 0.058)), 18),
-    ell(0.015, 0.012, 0.016, P0.clone().add(V(0.045, 0.045, 0.06)), 10), ell(0.015, 0.012, 0.016, P0.clone().add(V(-0.045, 0.045, 0.06)), 10),
-    cyl(P0.clone().add(V(0.05, 0.043, 0.055)), P0.clone().add(V(0.064, 0.04, 0.005)), 0.0042, 0.004),
-    cyl(P0.clone().add(V(-0.05, 0.043, 0.055)), P0.clone().add(V(-0.064, 0.04, 0.005)), 0.0042, 0.004),
-    ell(0.008, 0.012, 0.008, P0.clone().add(V(0.052, 0.018, -0.012)), 10), ell(0.008, 0.012, 0.008, P0.clone().add(V(-0.052, 0.018, -0.012)), 10),
-    ell(0.009, 0.007, 0.007, P0.clone().add(V(0, 0.046, -0.089)), 10),
-  ]), st, 'bone');
-  attachMesh(hF, merge(teeth), st, 'tooth');
-  attachMesh(hF, merge([
-    ell(0.017, 0.015, 0.011, P0.clone().add(V(0.031, 0.072, 0.086)), 14), ell(0.017, 0.015, 0.011, P0.clone().add(V(-0.031, 0.072, 0.086)), 14),
-    ell(0.009, 0.014, 0.006, P0.clone().add(V(0, 0.043, 0.093)), 10),
-  ]), st, 'dark');
+  const sk = headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
+  attachMesh(hF, sk.translate(P0.x, P0.y, P0.z), st, 'bone');
   const md = boneStruct('mandible', 'mandible', BONES.mandible, 'head', 'C');
-  const mp = [V(0.052, 0.028, 0.012), V(0.047, -0.016, 0.014), V(0.034, -0.03, 0.05), V(0, -0.035, 0.079), V(-0.034, -0.03, 0.05), V(-0.047, -0.016, 0.014), V(-0.052, 0.028, 0.012)].map(v => v.add(P0));
-  attachMesh(hF, merge([staticSweep(mp, t => [0.011 * (0.75 + 0.25 * Math.sin(Math.PI * t)), 0.0055], V(0, 1, 0), 40, 10), ...lteeth]), md, 'bone');
+  const mg = headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022));
+  attachMesh(hF, mg.translate(P0.x, P0.y, P0.z), md, 'bone');
+  // teeth: 7 a side per arch, spaced by crown width (incisors to molars, mm) along the alveolar curves
+  const W = [8.5, 6.5, 7.5, 7, 6.5, 10, 9], tot = W.reduce((x, y) => x + y), teeth = [], lteeth = [];
+  const arch = (pts, y, out, s) => {
+    for (const sg of [1, -1]) {
+      const c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => V(sg * x, y, z))), fit = c.getLength() / (tot / 1000);
+      let acc = 0;
+      W.forEach((w, k) => {
+        const p = c.getPointAt((acc + w / 2) / tot), r = w / 2000 * fit * 1.08; acc += w;
+        out.push(ell(r * (k > 4 ? 1.05 : 0.85), 0.0064 * s, r * (k < 3 ? 0.7 : 1), P0.clone().add(p), 10));
+      });
+    }
+  };
+  arch([[0.002, 0.079], [0.012, 0.0745], [0.021, 0.061], [0.026, 0.044], [0.028, 0.025]], 0.0082, teeth, 1);
+  arch([[0.002, 0.0735], [0.013, 0.069], [0.0235, 0.056], [0.0295, 0.04], [0.032, 0.022]], -0.0042, lteeth, 0.95);
+  attachMesh(hF, merge(teeth), st, 'tooth');
+  attachMesh(hF, merge(lteeth), md, 'tooth');
 }
 
 // rib cage, sternum
@@ -1051,28 +1419,12 @@ for (const sd of SIDES) {
   const s = sd.s, k = sd.k, F = FR[k], P = POINTS[k], ll = 'll' + k, X = (x, y, z) => V(x * s, y, z);
   const H = P.H, K = P.K;
   const fe = boneStruct(`femur.${k}`, 'femur', BONES.femur, ll, k);
-  attachMesh(F.fem, merge([
-    ell(0.024, 0.024, 0.024, H, 22),
-    cyl(H, X(0.122, 0.895, 0.005), 0.016, 0.017),
-    ell(0.017, 0.022, 0.018, X(0.14, 0.905, -0.006), 12),
-    ell(0.008, 0.009, 0.008, X(0.1, 0.852, -0.014), 10),
-    latheBone(X(0.128, 0.9, 0.0), X(0.09, 0.53, 0.0), [0.02, 0.017, 0.0145, 0.014, 0.0135, 0.0135, 0.014, 0.016, 0.022, 0.03], 18),
-    ell(0.0215, 0.024, 0.026, K.clone().add(V(-0.022 * s, 0.012, -0.008)), 14),
-    ell(0.02, 0.023, 0.025, K.clone().add(V(0.022 * s, 0.012, -0.008)), 14),
-    ell(0.005, 0.006, 0.005, X(0.066, 0.535, -0.01), 8),
-    cyl(X(0.116, 0.8, -0.015), X(0.1, 0.6, -0.013), 0.004, 0.004, 6),
-  ]), fe, 'bone');
+  attachMesh(F.fem, llGeo('femur', s), fe, 'bone');
   longBoneInner(fe, F.fem, X(0.128, 0.9, 0.0), X(0.09, 0.53, 0.0), 0.008, [[H, 0.019, 0.019, 0.019], [X(0.14, 0.905, -0.006), 0.013, 0.017, 0.013], [K.clone().add(V(0, 0.02, -0.005)), 0.034, 0.022, 0.021]]);
   const pa = boneStruct(`patella.${k}`, 'patella', BONES.patella, ll, k);
-  attachMesh(F.tib, ell(0.021, 0.024, 0.009, K.clone().add(V(0, 0.035, 0.045)), 14), pa, 'bone');
+  attachMesh(F.tib, ell(0.021, 0.024, 0.0105, K.clone().add(V(0, 0.036, 0.035)), 16), pa, 'bone');
   const ti = boneStruct(`tibia.${k}`, 'tibia', BONES.tibia, ll, k);
-  attachMesh(F.tib, merge([
-    ell(0.022, 0.012, 0.024, K.clone().add(V(-0.018 * s, -0.022, -0.002)), 14),
-    ell(0.02, 0.012, 0.022, K.clone().add(V(0.02 * s, -0.024, -0.004)), 14),
-    ell(0.008, 0.012, 0.006, X(0.09, 0.43, 0.03), 10),
-    latheBone(X(0.088, 0.465, -0.002), X(0.08, 0.092, -0.005), [0.03, 0.022, 0.0165, 0.0145, 0.013, 0.0125, 0.0125, 0.013, 0.015, 0.019], 18),
-    ell(0.007, 0.013, 0.009, X(0.063, 0.075, -0.003), 10),
-  ]), ti, 'bone');
+  attachMesh(F.tib, llGeo('tibia', s), ti, 'bone');
   longBoneInner(ti, F.tib, X(0.088, 0.465, -0.002), X(0.08, 0.092, -0.005), 0.0085, [[K.clone().add(V(0, -0.03, 0)), 0.03, 0.02, 0.024], [X(0.08, 0.105, -0.005), 0.016, 0.015, 0.016]]);
   const fi = boneStruct(`fibula.${k}`, 'fibula', BONES.fibula, ll, k);
   attachMesh(F.tib, merge([
@@ -1083,15 +1435,15 @@ for (const sd of SIDES) {
   longBoneInner(fi, F.tib, X(0.121, 0.445, -0.018), X(0.108, 0.07, -0.014), 0.0028, null);
   // foot
   const ta = boneStruct(`talus.${k}`, 'talus', BONES.talus, ll, k);
-  attachMesh(F.foot, merge([ell(0.016, 0.014, 0.024, X(0.08, 0.068, 0.002), 14), ell(0.011, 0.011, 0.011, X(0.078, 0.06, 0.03), 10)]), ta, 'bone');
+  attachMesh(F.foot, llGeo('talus', s), ta, 'bone');
   const ca = boneStruct(`calcaneus.${k}`, 'calcaneus', BONES.calcaneus, ll, k);
-  attachMesh(F.foot2, merge([ell(0.017, 0.02, 0.038, X(0.082, 0.04, -0.03), 14), ell(0.015, 0.018, 0.012, X(0.082, 0.035, -0.06), 12), ell(0.008, 0.006, 0.008, X(0.066, 0.05, -0.01), 8)]), ca, 'bone');
+  attachMesh(F.foot2, llGeo('calcaneus', s), ca, 'bone');
   const TARS = [['navicular', X(0.068, 0.05, 0.047), [0.009, 0.012, 0.008]], ['cuboid', X(0.1, 0.032, 0.035), [0.012, 0.012, 0.014]], ['cunMed', X(0.06, 0.04, 0.068), [0.008, 0.014, 0.012]], ['cunInt', X(0.071, 0.044, 0.066), [0.007, 0.01, 0.01]], ['cunLat', X(0.082, 0.04, 0.064), [0.007, 0.011, 0.011]]];
   for (const [tid, c, r] of TARS) {
     const st = boneStruct(`${tid}.${k}`, 'tarsal', { name: TARSAL_INFO[tid], latin: 'Os tarsi', type: 'Short bone · tarsal', plain: 'One of the 7 tarsal bones that form the back half of the foot and its arches.',
       landmarks: 'Articular facets for its neighbours.', joints: 'Intertarsal and tarsometatarsal joints.', clinical: tid === 'navicular' ? 'Stress fractures of the navicular occur in sprinters and are easily missed.' : 'The tarsometatarsal (Lisfranc) joint line can be disrupted in a twisting fall.',
       fact: 'The 7 tarsals: talus, calcaneus, navicular, cuboid and three cuneiforms.' }, ll, k);
-    attachMesh(F.foot2, ell(r[0], r[1], r[2], c, 10), st, 'bone');
+    attachMesh(F.foot2, tarsalGeo(c, r), st, 'bone');
   }
   const MT = [[0.06, 0.145, [0.008, 0.006, 0.0055, 0.0075]], [0.073, 0.15, [0.006, 0.0042, 0.0038, 0.0052]], [0.086, 0.145, [0.006, 0.0042, 0.0038, 0.0052]], [0.098, 0.138, [0.0058, 0.004, 0.0036, 0.005]], [0.11, 0.128, [0.0062, 0.004, 0.0036, 0.0048]]];
   MT.forEach(([x, zh, rr], i) => {
@@ -1182,7 +1534,7 @@ const NERVE_PATHS = {
   ulnar: [['thorax', 0.138, 1.39, 0.002], ['hum', 0.168, 1.25, -0.012], ['hum', 0.159, 1.125, -0.045], ['elb', 0.172, 1.0, -0.002], ['elb', 0.176, 0.885, -0.012], ['hand', 0.181, 0.835, -0.014], ['hand', 0.177, 0.77, -0.02]],
   phrenic: [['@C4', 0.03, 0, 0.02], ['thorax', 0.04, 1.45, 0.032], ['thorax', 0.048, 1.33, 0.05], ['thorax', 0.062, 1.215, 0.02]],
   femoral: [['@L3', 0.035, 0, -0.005], ['pelvis', 0.07, 1.0, 0.02], ['pelvis', 0.088, 0.945, 0.064], ['fem', 0.098, 0.86, 0.062], ['fem', 0.098, 0.78, 0.057], ['fem', 0.072, 0.62, 0.036], ['tib', 0.069, 0.43, 0.0], ['tib', 0.069, 0.2, 0.0], ['foot2', 0.064, 0.07, 0.03]],
-  obturator: [['@L4', 0.03, 0, -0.005], ['pelvis', 0.05, 0.97, 0.0], ['pelvis', 0.045, 0.895, 0.042], ['fem', 0.06, 0.82, 0.03], ['fem', 0.075, 0.72, 0.012]],
+  obturator: [['@L4', 0.03, 0, -0.005], ['pelvis', 0.05, 0.97, 0.0], ['pelvis', 0.045, 0.895, 0.042], ['fem', 0.06, 0.82, 0.03], ['fem', 0.072, 0.72, 0.012], ['fem', 0.07, 0.64, 0.004]],
   sciatic: [['pelvis', 0.03, 0.985, -0.056], ['pelvis', 0.072, 0.925, -0.074], ['fem', 0.098, 0.86, -0.064], ['fem', 0.1, 0.7, -0.043], ['fem', 0.092, 0.57, -0.037]],
   tibial: [['fem', 0.092, 0.57, -0.037], ['fem', 0.09, 0.52, -0.041], ['tib', 0.088, 0.45, -0.045], ['tib', 0.08, 0.3, -0.039], ['tib', 0.07, 0.11, -0.031], ['foot2', 0.068, 0.05, -0.022], ['foot2', 0.075, 0.018, 0.06]],
   commonFibular: [['fem', 0.092, 0.57, -0.037], ['fem', 0.112, 0.52, -0.037], ['tib', 0.125, 0.455, -0.027], ['tib', 0.131, 0.425, -0.004], ['tib', 0.112, 0.3, 0.027], ['tib', 0.092, 0.12, 0.031], ['foot2', 0.078, 0.06, 0.07]],
@@ -1300,15 +1652,16 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
     profile: tableProfile([[0, 0.085, 0.07, 0, 0.005], [0.08, 0.172, 0.112, 0, 0.012], [0.2, 0.152, 0.102, 0, 0.0], [0.27, 0.138, 0.098], [0.37, 0.147, 0.106, 0, -0.004], [0.47, 0.162, 0.12, 0, -0.008], [0.57, 0.178, 0.108, 0, 0.0], [0.64, 0.085, 0.07]]),
   });
   addSweepMesh(SKIN_ST, torso, 'skin', { regionFn: p => (p.y > 1.2 ? 'thorax' : 'core') });
-  const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.63, 0.0]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: () => [0.058, 0.06] });
+  const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: () => [0.056, 0.058] });
   addSweepMesh(SKIN_ST, neck, 'skin', { region: 'head' });
-  attachMesh(FR.C.head, merge([ell(0.081, 0.099, 0.103, AO.clone().add(V(0, 0.088, 0.01)), 32), ell(0.058, 0.052, 0.06, AO.clone().add(V(0, 0.012, 0.044)), 20)]), SKIN_ST, 'skin', { region: 'head' });
+  const hs = headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.108, 0.196, 0.003), headAxis(-0.126, 0.136, 0.003));
+  attachMesh(FR.C.head, hs.translate(AO.x, AO.y, AO.z), SKIN_ST, 'skin', { region: 'head' });
   for (const sd of SIDES) {
     const k = sd.k, F = FR[k];
     const arm = new Sweep({
-      anchors: [['scap', 0.192, 1.432, -0.02], ['hum', 0.2, 1.34, -0.022], ['elb', 0.19, 1.105, -0.03], ['rad', 0.2, 1.0, -0.025], ['hand', 0.195, 0.86, -0.027], ['hand', 0.19, 0.8, -0.024], ['hand', 0.19, 0.752, -0.022]].map(p => mkAnchor(p, k)),
+      anchors: [['scap', 0.165, 1.452, -0.02], ['scap', 0.192, 1.432, -0.02], ['hum', 0.2, 1.34, -0.022], ['elb', 0.19, 1.105, -0.03], ['rad', 0.2, 1.0, -0.025], ['hand', 0.195, 0.86, -0.027], ['hand', 0.19, 0.8, -0.024], ['hand', 0.19, 0.752, -0.022]].map(p => mkAnchor(p, k)),
       S: 60, R: 20,
-      profile: tableProfile([[0, 0.054, 0.056], [0.06, 0.05, 0.052], [0.15, 0.044, 0.046], [0.28, 0.04, 0.04], [0.32, 0.037, 0.037], [0.4, 0.04, 0.036], [0.5, 0.033, 0.028], [0.57, 0.027, 0.019], [0.62, 0.042, 0.016], [0.7, 0.043, 0.0135]]),
+      profile: tableProfile([[0, 0.022, 0.024], [0.014, 0.042, 0.045], [0.034, 0.054, 0.056], [0.094, 0.05, 0.052], [0.184, 0.044, 0.046], [0.314, 0.04, 0.04], [0.354, 0.037, 0.037], [0.434, 0.04, 0.036], [0.534, 0.033, 0.028], [0.604, 0.027, 0.019], [0.654, 0.042, 0.016], [0.726, 0.041, 0.013], [0.738, 0.03, 0.01]]),
     });
     addSweepMesh(SKIN_ST, arm, 'skin', { region: 'ul' + k });
     const fingers = [...F.fingers.map(f => [f.mcp, f.pip, f.dip, f.head.clone().add(V(0, -f.lens[0] - f.lens[1] - f.lens[2], 0.002))]), [F.thumb.mcp, F.thumb.ip, null, F.thumb.head.clone().addScaledVector(F.thumb.dir, F.thumb.lens[0] + F.thumb.lens[1])]];

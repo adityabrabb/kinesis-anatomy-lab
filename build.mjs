@@ -1,9 +1,11 @@
 // Concatenate the modules into one self-contained HTML file (and dist/index.html for deploys).
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const dir = dirname(fileURLToPath(import.meta.url));
-const js = ['01-kb.js', '02-engine.js', '03-app.js'].map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
+const src = ['01-kb.js', '02-engine.js', '03-app.js'].map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
+const js = src.replace('@@BUILD@@', createHash('sha1').update(src).digest('hex').slice(0, 12));   // keys the mesh cache
 writeFileSync(join(dir, 'bundle.mjs'), js);
 const shell = readFileSync(join(dir, 'shell.html'), 'utf8');
 const html = shell.replace('/*@@JS@@*/', () => js);
