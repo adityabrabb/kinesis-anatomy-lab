@@ -5,7 +5,7 @@ const size = process.argv[2] || '1440x900', [w, h] = size.split('x').map(Number)
 const out = new URL(`./shots/${size}/`, import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
 mkdirSync(out, { recursive: true });
 const url = new URL('./kinesis-anatomy-lab.html', import.meta.url).href;
-const b = await Browser.launch({ width: w, height: h });
+const b = await Browser.launch({ width: w, height: h, extraArgs: ['--force_high_performance_gpu'] });
 const p = await b.newPage({ width: w, height: h });
 const logs = [];
 b.on(p.sessionId, 'Runtime.consoleAPICalled', e => { if (e.type === 'error' || e.type === 'warning') logs.push(e.type + ': ' + e.args.map(a => a.value ?? a.description).join(' ').slice(0, 300)); });

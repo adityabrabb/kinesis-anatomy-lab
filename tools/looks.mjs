@@ -13,7 +13,7 @@ const L = {
   full: '{skin:0,bone:true,muscle:true,nerve:true,artery:true,vein:true}',
   ghost: '{skin:0.35,bone:true,muscle:true,nerve:false,artery:false,vein:false}',
 };
-const b = await Browser.launch({ width: w, height: h });
+const b = await Browser.launch({ width: w, height: h, extraArgs: ['--force_high_performance_gpu'] });
 const p = await b.newPage({ width: w, height: h });
 await p.goto('file:///' + root + 'kinesis-anatomy-lab.html', { settleMs: 9000 });
 await p.eval(`document.querySelector('#hudToggle')?.click()`);
