@@ -575,6 +575,56 @@ class Sweep {
   }
 }
 
+// A broad thin muscle (platysma): a tube sweep can only be a strap of one width along one line, so a sheet is drawn over a grid
+// of anchors instead. cols[j] runs origin to insertion like a slip's path; the cols lie side by side. The middle one doubles as
+// the line of pull, so length and picking treat a sheet like any other slip.
+class Sheet extends Sweep {
+  constructor(o) {
+    super({ anchors: o.cols[o.cols.length >> 1], S: o.S, R: o.R, colorAt: o.colorAt });
+    this.grid = o.cols; this.thick = o.thick; this.fray = o.fray || (() => 0); this.flip = o.flip ? -1 : 1;
+    // no end caps: the rim tapers to nothing, and a cap fan would span the curve of the jaw. The mirrored side winds the other way
+    const ix = Array.from(this.geometry.index.array.slice(0, this.S * this.R * 6));
+    if (o.flip) for (let k = 0; k < ix.length; k += 3) [ix[k], ix[k + 1]] = [ix[k + 1], ix[k]];
+    this.geometry.setIndex(ix);
+    this._g = o.cols.map(c => c.map(() => V())); this._row = o.cols[0].map(() => V());
+    this._s = new Float32Array((this.S + 1) * (this.R / 2 + 1) * 3);   // the middle surface, S + 1 rings of R / 2 + 1 points
+  }
+  update(force = false) {
+    let changed = this.readAnchors();
+    this.grid.forEach((c, j) => c.forEach((a, i) => { a.getWorldPosition(_p); if (_p.distanceToSquared(this._g[j][i]) > 1e-14) { this._g[j][i].copy(_p); changed = true; } }));
+    if (!changed && !force) return false;
+    this.length = this.polyLength(); if (this.restLength == null) this.restLength = this.length;
+    const { S, R, _g: C, _row: row, _s: M } = this, H = R / 2, W = H + 1, nc = C.length, nr = row.length, geo = this.geometry, ud = geo.userData;
+    const pos = geo.attributes.position.array, fib = geo.attributes.fib.array;
+    const cr = f => [(-f + 2 * f * f - f * f * f) / 2, (2 - 5 * f * f + 3 * f * f * f) / 2, (f + 4 * f * f - 3 * f * f * f) / 2, (f * f * f - f * f) / 2];   // Catmull-Rom weights
+    for (let k = 0; k < W; k++) {
+      const u = k / H, x = u * (nc - 1), c0 = Math.min(nc - 2, Math.floor(x)), wc = cr(x - c0), t0 = this.fray(u);
+      row.forEach((q, r) => { q.set(0, 0, 0); for (let m = 0; m < 4; m++) q.addScaledVector(C[clamp(c0 - 1 + m, 0, nc - 1)][r], wc[m]); });
+      for (let i = 0; i <= S; i++) {
+        const y = (t0 + (1 - t0) * i / S) * (nr - 1), r0 = Math.min(nr - 2, Math.floor(y)), wr = cr(y - r0);
+        _c.set(0, 0, 0); for (let m = 0; m < 4; m++) _c.addScaledVector(row[clamp(r0 - 1 + m, 0, nr - 1)], wr[m]);
+        _c.toArray(M, (i * W + k) * 3);
+      }
+    }
+    // each ring is a flattened loop: out along the front face (front edge to back edge), home along the deep face
+    const at = (i, k, v) => v.fromArray(M, (clamp(i, 0, S) * W + clamp(k, 0, H)) * 3), half = this.thick / 2 * GIRTH.muscle;
+    for (let i = 0; i <= S; i++) for (let j = 0; j < R; j++) {
+      const k = j <= H ? j : R - j, q = i * R + j, th = j / R * Math.PI * 2;
+      _n.crossVectors(at(i, k + 1, _t).sub(at(i, k - 1, _r)), at(i + 1, k, _b).sub(at(i - 1, k, _p))).normalize();
+      const rim = Math.min(1, 6 * k / H, 6 * (H - k) / H, 8 * i / S, 8 * (S - i) / S);   // thins out to every edge
+      at(i, k, _c).addScaledVector(_n, (j <= H ? 1 : -1) * this.flip * half * Math.sqrt(rim)).toArray(pos, q * 3);
+      fib[q * 4] = i / S * this.length; fib[q * 4 + 1] = Math.cos(th); fib[q * 4 + 2] = Math.sin(th);
+    }
+    for (const c of [0, 1]) at(c ? S : 0, H >> 1, _c).toArray(pos, ((S + 1) * R + c) * 3);   // unused cap centres: keep them on the sheet so the bounds stay right
+    if (ud.fibN == null) { let w = 0; for (let k = 0; k < H; k++) w += at(S >> 1, k, _p).distanceTo(at(S >> 1, k + 1, _c)); ud.fibN = Math.max(6, Math.round(2 * w / (ud.fibSpacing || 0.0021))); }
+    for (let q = 3; q < fib.length; q += 4) fib[q] = ud.fibN;
+    geo.attributes.fib.needsUpdate = geo.attributes.position.needsUpdate = true;
+    geo.computeVertexNormals(); geo.attributes.normal.needsUpdate = true;
+    geo.computeBoundingSphere(); geo.computeBoundingBox();
+    return true;
+  }
+}
+
 // ─── 2.5 Registry ─────────────────────────────────────────────────────────
 const STRUCT = new Map();       // id → structure record
 const SWEEPS = [];
@@ -1667,6 +1717,15 @@ for (const [base, M] of Object.entries(MUSCLES)) {
     const tone = 0.86 + 0.28 * hashStr(base);
     const belly = new THREE.Color(0xa8291f).multiplyScalar(tone);
     M.slips.forEach((sl, i) => {
+      if (sl.sheet) {
+        const cols = sl.sheet[0].map((_, j) => sl.sheet.map((row, r) => anchorAt(frameOf(sl.on[r], sd.k), V(row[j][0] * sd.s, row[j][1], row[j][2]))));
+        const sw = new Sheet({
+          cols, S: 40, R: 48, thick: sl.thick, flip: sd.s < 0,
+          fray: u => sl.fray * (0.5 + 0.35 * Math.sin(u * 13) + 0.15 * Math.sin(u * 29 + 1)),   // the lower edge frays out into the chest fascia
+          colorAt: t => C_TENDON.clone().lerp(belly, smooth(-0.05, 0.07, t) * smooth(-0.02, 0.03, 1 - t)),
+        });
+        sw.slip = sl; sw.slipIndex = i; addSweepMesh(st, sw, 'muscle'); return;
+      }
       const anchors = sl.pts.map(p => mkAnchor(p, sd.k));
       const out = sl.out ? V(sl.out[0] * sd.s, sl.out[1], sl.out[2]) : null;
       const sw = new Sweep({
