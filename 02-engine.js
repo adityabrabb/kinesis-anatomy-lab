@@ -1818,43 +1818,76 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
   };
 }
 {
+  // trunk, crotch to neck base: buttocks and hips at the bottom (its cap hides between the thighs), waist, ribcage,
+  // and a top that narrows into the neck so the trapezius slope carries the shoulder line instead of a flat shelf
   const torso = new Sweep({
-    anchors: [['pelvis', 0, 0.845, -0.006], ['pelvis', 0, 0.93, -0.01], ['@L4', 0, 0, 0.04], ['@L2', 0, 0, 0.045], ['thorax', 0, 1.22, 0.0], ['thorax', 0, 1.33, 0.0], ['thorax', 0, 1.43, -0.012], ['thorax', 0, 1.478, -0.022]].map(p => mkAnchor(p, 'C')),
-    S: 56, R: 28,
-    profile: tableProfile([[0, 0.085, 0.07, 0, 0.005], [0.08, 0.172, 0.112, 0, 0.012], [0.2, 0.152, 0.102, 0, 0.0], [0.27, 0.138, 0.098], [0.37, 0.147, 0.106, 0, -0.004], [0.47, 0.162, 0.12, 0, -0.008], [0.57, 0.178, 0.108, 0, 0.0], [0.64, 0.085, 0.07]]),
+    anchors: [['pelvis', 0, 0.815, -0.02], ['pelvis', 0, 0.93, -0.012], ['@L4', 0, 0, 0.04], ['@L2', 0, 0, 0.045], ['thorax', 0, 1.22, 0.0], ['thorax', 0, 1.33, 0.0], ['thorax', 0, 1.43, -0.016], ['thorax', 0, 1.505, -0.03]].map(p => mkAnchor(p, 'C')),
+    S: 64, R: 32,
+    profile: tableProfile([[0, 0.03, 0.035, 0, 0.01], [0.01, 0.065, 0.06, 0, 0.012], [0.025, 0.105, 0.08, 0, 0.014], [0.045, 0.136, 0.092, 0, 0.014], [0.065, 0.153, 0.1, 0, 0.012], [0.085, 0.165, 0.106, 0, 0.012], [0.105, 0.171, 0.11, 0, 0.012], [0.135, 0.174, 0.11, 0, 0.012], [0.18, 0.166, 0.106, 0, 0.012], [0.24, 0.155, 0.104, 0, 0.013], [0.29, 0.146, 0.104, 0, 0.015], [0.39, 0.15, 0.11, 0, 0.011], [0.49, 0.156, 0.115, 0, 0.009], [0.56, 0.158, 0.118, 0, 0.012], [0.6, 0.15, 0.106, 0, 0.008], [0.63, 0.128, 0.088, 0, 0.004], [0.655, 0.1, 0.07], [0.68, 0.066, 0.056], [0.7, 0.045, 0.045]]),
   });
   addSweepMesh(SKIN_ST, torso, 'skin', { regionFn: p => (p.y > 1.2 ? 'thorax' : 'core') });
-  const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: () => [0.056, 0.058] });
+  // buttocks: one mass per side over gluteus maximus, meeting at the natal cleft, ending in the gluteal fold over the thigh
+  for (const s of [1, -1]) {
+    const bt = new Sweep({ anchors: [[0.064, 1.03, -0.055], [0.072, 0.93, -0.074], [0.07, 0.85, -0.07], [0.064, 0.808, -0.056]].map(([x, y, z]) => anchorAt(FR.C.pelvis, V(x * s, y, z))), S: 20, R: 20,
+      profile: tableProfile([[0, 0.035, 0.035], [0.05, 0.066, 0.064], [0.11, 0.075, 0.074, 0, -0.002], [0.17, 0.07, 0.068], [0.21, 0.05, 0.045], [0.235, 0.02, 0.016]]) });
+    bt.noWrap = true;
+    addSweepMesh(SKIN_ST, bt, 'skin', { region: 'core' });
+  }
+  const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: tableProfile([[0, 0.07, 0.064], [0.05, 0.06, 0.06], [0.09, 0.055, 0.058], [0.2, 0.056, 0.058]]) });
+  neck.noWrap = true;
   addSweepMesh(SKIN_ST, neck, 'skin', { region: 'head' });
   const hs = headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.075, 0.193, 0.003), headAxis(-0.126, 0.136, 0.003));
   attachMesh(FR.C.head, hs.translate(AO.x, AO.y, AO.z), SKIN_ST, 'skin', { region: 'head' });
   for (const sd of SIDES) {
     const k = sd.k, F = FR[k];
+    // arm: starts at the base of the neck on the shoulder girdle and runs along the trapezius ridge to the acromion,
+    // where it turns down; the outside of that turn is the deltoid cap. Ends past the knuckles as the palm.
+    // (Along the ridge the first radius is its height and the second its depth; down the arm, width and depth.)
     const arm = new Sweep({
-      anchors: [['scap', 0.165, 1.452, -0.02], ['scap', 0.192, 1.432, -0.02], ['hum', 0.2, 1.34, -0.022], ['elb', 0.19, 1.105, -0.03], ['rad', 0.2, 1.0, -0.025], ['hand', 0.195, 0.86, -0.027], ['hand', 0.19, 0.8, -0.024], ['hand', 0.19, 0.752, -0.022]].map(p => mkAnchor(p, k)),
-      S: 60, R: 20,
-      profile: tableProfile([[0, 0.022, 0.024], [0.014, 0.042, 0.045], [0.034, 0.054, 0.056], [0.094, 0.05, 0.052], [0.184, 0.044, 0.046], [0.314, 0.04, 0.04], [0.354, 0.037, 0.037], [0.434, 0.04, 0.036], [0.534, 0.033, 0.028], [0.604, 0.027, 0.019], [0.654, 0.042, 0.016], [0.726, 0.041, 0.013], [0.738, 0.03, 0.01]]),
+      anchors: [['scap', 0.07, 1.475, -0.035], ['scap', 0.15, 1.44, -0.026], ['hum', 0.196, 1.36, -0.022], ['hum', 0.2, 1.28, -0.022], ['elb', 0.19, 1.105, -0.03], ['rad', 0.2, 1.0, -0.025], ['hand', 0.195, 0.86, -0.027], ['hand', 0.193, 0.8, -0.022], ['hand', 0.193, 0.756, -0.021], ['hand', 0.193, 0.745, -0.021]].map(p => mkAnchor(p, k)),
+      S: 72, R: 22,
+      profile: tableProfile([[0, 0.014, 0.018], [0.025, 0.026, 0.042], [0.06, 0.032, 0.05], [0.1, 0.044, 0.054], [0.15, 0.05, 0.055], [0.22, 0.048, 0.05], [0.31, 0.044, 0.046], [0.4, 0.04, 0.04], [0.437, 0.037, 0.037], [0.52, 0.04, 0.036], [0.62, 0.033, 0.028], [0.684, 0.028, 0.019], [0.7, 0.029, 0.018], [0.72, 0.031, 0.0155, 0, 0.002], [0.765, 0.031, 0.0145, 0, 0.002], [0.783, 0.029, 0.0115, 0, 0.001], [0.795, 0.022, 0.007], [0.801, 0.012, 0.004]]),
     });
+    arm.wrapEnd = 0.69;   // past the wrist the hand is drawn: wrapping it swallowed the thumb into a mitten
     addSweepMesh(SKIN_ST, arm, 'skin', { region: 'ul' + k });
-    const fingers = [...F.fingers.map(f => [f.mcp, f.pip, f.dip, f.head.clone().add(V(0, -f.lens[0] - f.lens[1] - f.lens[2], 0.002))]), [F.thumb.mcp, F.thumb.ip, null, F.thumb.head.clone().addScaledVector(F.thumb.dir, F.thumb.lens[0] + F.thumb.lens[1])]];
-    fingers.forEach(([a, b, c, tip]) => {
-      const an = [anchorAt(a, a.getWorldPosition(V())), anchorAt(b, b.getWorldPosition(V()))];
-      if (c) an.push(anchorAt(c, c.getWorldPosition(V())));
-      an.push(anchorAt(c || b, tip));
-      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 12, R: 10, profile: t => { const r = 0.0088 - 0.002 * t; return [r, r * 0.88]; } }), 'skin', { region: 'ul' + k });
+    // the palm above is a flat core; each finger is a ray from the carpus along its metacarpal, so the rays round off
+    // the palm's edges, ridge the back of the hand, swell into the knuckle line and run on as the fingers
+    const s = sd.s, H = (x, y, z) => anchorAt(F.hand, V(x * s, y, z)), cumD = an => { const p = an.map(a => a.getWorldPosition(V())); let d = 0; return p.map((q, i) => (d += i ? q.distanceTo(p[i - 1]) : 0)); };
+    const FXH = [0.2205, 0.202, 0.1835, 0.165], MCB = [0.208, 0.1975, 0.187, 0.177], FSC = [0.98, 1, 0.95, 0.85];
+    F.fingers.forEach((f, fi) => {
+      const x = FXH[fi] * s, L0 = f.lens[0], L1 = f.lens[1], c = FSC[fi];
+      const h = V(x, f.yh, -0.022), an = [H(MCB[fi], 0.834, -0.027), H((MCB[fi] + FXH[fi]) / 2, 0.79, -0.026), anchorAt(f.mcp, h), anchorAt(f.pip, h.clone().add(V(0, -L0, 0.001))), anchorAt(f.dip, h.clone().add(V(0, -L0 - L1, 0.0015))), anchorAt(f.dip, h.clone().add(V(0, -L0 - L1 - f.lens[2] - 0.0035, 0.002)))];
+      const [, , a, b, e, g] = cumD(an), rp = fi === 0 || fi === 3 ? 0.0115 : 0.0102;   // the outer rays are the palm's rounded edges
+      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 26, R: 12, profile: tableProfile([[0, 0.004, 0.004], [0.025, rp, 0.0095], [a - 0.012, rp * 0.98, 0.0098], [a, 0.0098 * c, 0.0094 * c, 0, -0.0012], [a + 0.012, 0.0088 * c, 0.008 * c], [b, 0.0086 * c, 0.008 * c, 0, -0.0006], [b + 0.008, 0.0078 * c, 0.0072 * c], [e, 0.0076 * c, 0.007 * c], [e + 0.006, 0.0073 * c, 0.0068 * c, 0, 0.0006], [g - 0.005, 0.0068 * c, 0.006 * c, 0, 0.0008], [g, 0.003, 0.0025]]) }), 'skin', { region: 'ul' + k });
     });
+    // hypothenar eminence: the fleshy ulnar edge of the palm
+    { const an = [H(0.18, 0.846, -0.02), H(0.17, 0.805, -0.017), H(0.165, 0.768, -0.02)], [, , L] = cumD(an);
+      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 12, R: 12, profile: tableProfile([[0, 0.006, 0.006], [0.025, 0.0125, 0.011], [L - 0.025, 0.0115, 0.0105], [L, 0.005, 0.005]]) }), 'skin', { region: 'ul' + k }); }
+    // thumb with the thenar eminence: a thick root palmar to the first metacarpal that thins into the thumb, and the web to the index
+    {
+      const T = F.thumb, ip = T.head.clone().addScaledVector(T.dir, T.lens[0]);
+      const an = [H(0.204, 0.838, -0.022), H(0.217, 0.808, -0.011), anchorAt(T.mcp, T.head.clone()), anchorAt(T.ip, ip), anchorAt(T.ip, ip.clone().addScaledVector(T.dir, T.lens[1] + 0.004))];
+      const [, d1, d2, d3, d4] = cumD(an);
+      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 24, R: 12, profile: tableProfile([[0, 0.006, 0.006], [0.018, 0.0155, 0.0135], [d1, 0.016, 0.0135], [d2, 0.0118, 0.0104], [d2 + 0.012, 0.0104, 0.0094], [d3, 0.0105, 0.0092], [d3 + 0.012, 0.0096, 0.0086], [d4 - 0.005, 0.0088, 0.0076], [d4, 0.0035, 0.003]]) }), 'skin', { region: 'ul' + k });
+    }
+    // leg: rises inside the trunk so the hip, groin and gluteal folds are crossings of two smooth surfaces, not a rim
     const leg = new Sweep({
-      anchors: [['pelvis', 0.088, 0.93, -0.006], ['fem', 0.1, 0.75, 0.0], ['tib', 0.09, 0.49, 0.0], ['tib', 0.085, 0.3, -0.01], ['tib', 0.08, 0.13, -0.005], ['foot', 0.08, 0.085, -0.005]].map(p => mkAnchor(p, k)),
-      S: 60, R: 22,
-      profile: tableProfile([[0, 0.058, 0.06], [0.05, 0.086, 0.088], [0.1, 0.083, 0.083], [0.25, 0.071, 0.07], [0.4, 0.055, 0.055], [0.44, 0.05, 0.052], [0.55, 0.05, 0.056, 0, -0.012], [0.62, 0.048, 0.052, 0, -0.01], [0.75, 0.034, 0.034], [0.86, 0.03, 0.032]]),
+      anchors: [['pelvis', 0.072, 1.0, -0.014], ['pelvis', 0.088, 0.915, -0.005], ['fem', 0.1, 0.75, 0.0], ['tib', 0.09, 0.49, 0.0], ['tib', 0.085, 0.3, -0.01], ['tib', 0.08, 0.13, -0.005], ['foot', 0.08, 0.075, -0.005], ['foot', 0.08, 0.045, -0.002]].map(p => mkAnchor(p, k)),
+      S: 68, R: 24,
+      profile: tableProfile([[0, 0.035, 0.04], [0.03, 0.058, 0.064], [0.07, 0.08, 0.084], [0.12, 0.087, 0.088], [0.18, 0.083, 0.083], [0.32, 0.071, 0.07], [0.47, 0.055, 0.055], [0.51, 0.05, 0.052], [0.62, 0.05, 0.056, 0, -0.012], [0.69, 0.048, 0.052, 0, -0.01], [0.82, 0.034, 0.034], [0.88, 0.031, 0.031], [0.925, 0.036, 0.032], [0.955, 0.02, 0.018]]),
     });
     addSweepMesh(SKIN_ST, leg, 'skin', { region: 'll' + k });
+    // foot (drawn, not wrapped): round heel, high instep, wide flat ball, toes rounding off; the big toe stands proud
     const foot = new Sweep({
-      anchors: [['foot2', 0.082, 0.035, -0.07], ['foot2', 0.08, 0.046, -0.02], ['foot2', 0.08, 0.04, 0.05], ['foot2', 0.085, 0.022, 0.13], ['foot2', 0.086, 0.016, 0.186]].map(p => mkAnchor(p, k)),
-      S: 30, R: 18,
-      profile: tableProfile([[0, 0.026, 0.03], [0.05, 0.031, 0.04], [0.12, 0.041, 0.032], [0.2, 0.046, 0.018], [0.27, 0.036, 0.012]]),
+      anchors: [['foot2', 0.08, 0.032, -0.068], ['foot2', 0.08, 0.038, -0.03], ['foot2', 0.08, 0.036, 0.03], ['foot2', 0.083, 0.026, 0.09], ['foot2', 0.086, 0.018, 0.145], ['foot2', 0.088, 0.014, 0.176], ['foot2', 0.089, 0.012, 0.192]].map(p => mkAnchor(p, k)),
+      S: 30, R: 20,
+      profile: tableProfile([[0, 0.014, 0.016], [0.012, 0.026, 0.028], [0.03, 0.031, 0.034], [0.07, 0.033, 0.042, 0, 0.004], [0.11, 0.037, 0.038, 0, 0.002], [0.16, 0.042, 0.03], [0.21, 0.046, 0.021], [0.235, 0.042, 0.016], [0.252, 0.034, 0.012], [0.262, 0.02, 0.008]]),
     });
+    foot.noWrap = true;
     addSweepMesh(SKIN_ST, foot, 'skin', { region: 'll' + k });
+    const toe = new Sweep({ anchors: [['foot2', 0.06, 0.02, 0.13], ['foot2', 0.061, 0.014, 0.17], ['foot2', 0.061, 0.012, 0.207]].map(p => mkAnchor(p, k)), S: 12, R: 12, profile: tableProfile([[0, 0.012, 0.011], [0.04, 0.0112, 0.0098], [0.07, 0.0098, 0.0085], [0.078, 0.004, 0.0035]]) });
+    toe.noWrap = true;
+    addSweepMesh(SKIN_ST, toe, 'skin', { region: 'll' + k });
   }
 }
 // Shrink-wrap (run once at rest): for every ring and angle of the trunk, limb and foot skin, find the outermost
@@ -1877,8 +1910,9 @@ function wrapSkin() {
     }
   }
   for (const sw of STRUCT.get('skin').sweeps) {
-    if (sw.S < 28) continue;   // fingers and neck keep their drawn shape
+    if (sw.S < 28 || sw.noWrap) continue;   // hands, feet and neck keep their drawn shape
     const reg = sw.mesh.userData.region, accept = ACCEPT[reg]; if (!accept) continue;
+    const trunk = reg === 'body';
     const geo = sw.geometry, F = geo.userData.frames, S = sw.S, R = sw.R, rings = S + 1;
     const need = new Float32Array(rings * R).fill(-1);
     const sp = new Float32Array(rings);
@@ -1890,6 +1924,7 @@ function wrapSkin() {
       const P = pts[rg]; if (!P) continue;
       for (let q = 0; q < P.length; q += 3) {
         const x = P[q], y = P[q + 1], z = P[q + 2];
+        if (trunk ? y > 1.12 && Math.abs(x) > 0.155 + 0.02 * (1 - smooth(1.22, 1.32, y)) : reg[0] === 'l' && y > 0.8 && z < -0.065) continue;   // pec/lat insertions belong to the arm's skin, the buttock to the trunk's
         let bi = -1, bd = Infinity;
         for (let i = 0; i < rings; i++) { const o = i * 14, d = (x - F[o]) ** 2 + (y - F[o + 1]) ** 2 + (z - F[o + 2]) ** 2; if (d < bd) { bd = d; bi = i; } }
         const o = bi * 14, dx = x - F[o], dy = y - F[o + 1], dz = z - F[o + 2];
@@ -1925,7 +1960,7 @@ function wrapSkin() {
     }
     // closing: dilate (so the envelope clears every peak), then blur; along the tube the kernel spans ~6 cm,
     // around it ~2 bins, so the surface reads as one smooth layer instead of ring-by-ring ridges
-    const ri = Math.max(2, Math.round(0.03 / (sp[Math.floor(S / 2)] || 0.01)));
+    const ri = Math.max(2, Math.round(0.03 / (sp[Math.floor(S / 2)] || 0.01))), rb = trunk ? ri * 2 : ri;   // the trunk blurs wider: ribs and rectus packs left bands
     const filt = (src, rI, rJ, max) => {
       const out = new Float32Array(src.length);
       for (let i = 0; i < rings; i++) for (let j = 0; j < R; j++) {
@@ -1938,12 +1973,12 @@ function wrapSkin() {
       }
       return out;
     };
-    let w = filt(need, ri, 1, true);
-    w = filt(filt(w, ri, 1, false), ri, 1, false);
-    // fade back to the drawn taper where tubes join (trunk ends, limb roots): the designed junctions stay seamless
-    const trunk = reg === 'body';
-    for (let i = 0; i < rings; i++) {
-      const t = i / S, f = trunk ? smooth(0.04, 0.24, t) * smooth(0.0, 0.14, 1 - t) : smooth(0.0, 0.12, t);
+    let w = filt(need, ri, trunk ? 0 : 1, true);
+    w = filt(filt(w, rb, 1, false), rb, 1, false);
+    // fade back to the drawn taper where tubes join (trunk ends, limb roots) and past wrapEnd (arc length): the designed parts stay as drawn
+    for (let i = 0, d = 0; i <= S; i++) {
+      if (i) d += Math.hypot(F[i * 14] - F[i * 14 - 14], F[i * 14 + 1] - F[i * 14 - 13], F[i * 14 + 2] - F[i * 14 - 12]);
+      const t = i / S, f = (trunk ? smooth(0.2, 0.34, t) * smooth(0.0, 0.14, 1 - t) : reg[0] === 'l' ? smooth(0.06, 0.16, t) : smooth(0.0, 0.12, t)) * (sw.wrapEnd ? 1 - smooth(sw.wrapEnd - 0.03, sw.wrapEnd, d) : 1);
       for (let j = 0; j < R; j++) { const k = i * R + j; w[k] = Math.min(1 + (w[k] - 1) * f, 1.8); }
     }
     geo.userData.wrap = w;
