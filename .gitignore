@@ -5,3 +5,4 @@ shots/
 .vercel
 node_modules/
 .claude/
+__pycache__/

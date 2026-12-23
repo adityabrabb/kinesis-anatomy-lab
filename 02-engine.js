@@ -11,7 +11,8 @@ const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeA
 // ─── 2.0a Real bones ──────────────────────────────────────────────────────
 // 00-bones.js holds scanned bone shapes in the space of the joint frame each one hangs from (made by tools/bones). They take
 // the place of the modelled ones in attachMesh(); right-side bones are mirrored for the left through a stored matrix.
-const REAL_BYTES = await new Response(new Blob([Uint8Array.from(atob(REAL_DATA), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+const unpack = data => new Response(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+const REAL_BYTES = await unpack(REAL_DATA);
 function realBone(key) {   // BufferGeometry in frame space, or null when this part has no scanned shape
   const h = REAL_HEAD[key]; if (!h) return null;
   const r = h.of ? REAL_HEAD[h.of] : h, n = r.nv, d = new Uint16Array(REAL_BYTES, r.o, n * 3), P = new Float32Array(n * 3);
@@ -24,114 +25,8 @@ function realBone(key) {   // BufferGeometry in frame space, or null when this p
   geo.computeVertexNormals(); return geo;
 }
 
-// ─── 2.0 Distance-field meshes: cache and worker jobs ─────────────────────
-// The SDF bones and the head skin are meshed by surface nets (meshField, 2.7). headSurface() hands out the meshes by a key
-// made of the field's source, grid and closure data. After the first visit they come out of IndexedDB (build.mjs stamps
-// SDF_BUILD with a hash of the script); on a first visit the meshing starts here, spread over Web Workers, so it runs
-// while the rig is built, and the boot waits for it just before the pelvis (SDF_READY). Without Workers or IndexedDB the
-// same code meshes on the main thread when a mesh is asked for, with the same result.
-const SDF_BUILD = '@@BUILD@@';
-const SDF_CACHE = await (async () => {
-  try {
-    const db = await new Promise((res, rej) => { const r = indexedDB.open('kinesis-mesh', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const got = await new Promise((res, rej) => { const q = db.transaction('m').objectStore('m').get(SDF_BUILD); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); });
-    return { db, map: got && !Array.isArray(got) ? got : {}, fresh: {}, done: {}, pool: false };
-  } catch { return { db: null, map: {}, fresh: {}, done: {}, pool: false }; }
-})();
-function sdfCacheSave() {
-  try { const t = SDF_CACHE.db.transaction('m', 'readwrite').objectStore('m'); t.clear(); t.put(Object.assign({}, SDF_CACHE.map, SDF_CACHE.fresh), SDF_BUILD); } catch { /* storage blocked: mesh again next time */ }
-}
-function sdfKey(f, X, Y, Z, env) {   // 53-bit hash (cyrb53) of everything that decides the mesh
-  const s = f.toString() + JSON.stringify([X, Y, Z, env || null]);
-  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
-  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (h2 >>> 0).toString(36) + '.' + (h1 >>> 0).toString(36);
-}
-function sdfGeo(P, I, Nm) {
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(new THREE.BufferAttribute(I, 1));
-  if (Nm) geo.setAttribute('normal', new THREE.BufferAttribute(Nm, 3)); else geo.computeVertexNormals();
-  return geo;
-}
-// env: the closure variables a field reads (plain data; vectors arrive in the worker as {x, y, z}), passed by name
-let SDF_COLLECT = null;
-function headSurface(f, X, Y, Z, env) {
-  if (f !== headSkinField) return SDF_COLLECT ? null : new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setIndex([0, 1, 2]);   // a bone: realBone() supplies its shape
-  const key = sdfKey(f, X, Y, Z, env);
-  if (SDF_COLLECT) { SDF_COLLECT.push({ key, f, X, Y, Z, env: env || {} }); return null; }
-  let c = SDF_CACHE.map[key] || SDF_CACHE.fresh[key];
-  if (!c) {
-    const w = SDF_CACHE.done[key];
-    if (!w && SDF_CACHE.pool) console.warn('kinesis: an SDF mesh missed the worker prefetch (2.0) and was meshed on the main thread');
-    const geo = w ? sdfGeo(w.P, w.I) : meshField(f, X, Y, Z);
-    c = SDF_CACHE.fresh[key] = { p: geo.attributes.position.array, n: geo.attributes.normal.array, i: geo.index.array };
-    delete SDF_CACHE.done[key];
-    if (SDF_CACHE.db && Object.keys(SDF_CACHE.fresh).length === 1) setTimeout(sdfCacheSave, 4000);
-  }
-  return sdfGeo(c.p.slice(), c.i.slice(), c.n.slice());   // copies: callers translate their geometry in place
-}
-// helper functions and constants a field uses, found by name in this module and sent to the worker as source
-const sdfLookup = sdfName => eval(sdfName);
-const SDF_DEPS = new Map();
-function sdfDeps(src, skip) {
-  const seen = new Set(skip), out = [];
-  const num = v => (Object.is(v, -0) ? '-0' : String(v));
-  const visit = s => {
-    for (const [id] of s.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*/g)) {
-      if (seen.has(id) || id === 'true' || id === 'false') continue; seen.add(id);
-      let v; try { v = sdfLookup(id); } catch { continue; }
-      if (v === undefined || (id in globalThis && Object.is(globalThis[id], v))) continue;
-      if (typeof v === 'function') {
-        const t = Function.prototype.toString.call(v);
-        if (/^class\b|\[native code\]\s*\}$/.test(t)) continue;
-        out.push(/^function\b/.test(t) ? t : `const ${id} = ${t};`); visit(t);
-      } else if (typeof v === 'number') out.push(`const ${id} = ${num(v)};`);
-      else if (typeof v === 'string' || typeof v === 'boolean') out.push(`const ${id} = ${JSON.stringify(v)};`);
-      else if (Array.isArray(v) && v.every(x => typeof x === 'number')) out.push(`const ${id} = [${v.map(num).join(', ')}];`);
-    }
-  };
-  visit('meshFieldCore ' + src);
-  return out.join('\n');
-}
-function sdfRun(jobs) {   // mesh jobs on a worker pool; resolves when each is meshed or given up (then it is meshed on demand)
-  const todo = jobs.filter(j => !SDF_CACHE.map[j.key]).sort((a, b) => b.X.length * b.Y.length * b.Z.length - a.X.length * a.Y.length * a.Z.length);
-  if (!todo.length || typeof Worker === 'undefined' || typeof Blob === 'undefined') return Promise.resolve();
-  return new Promise(resolve => {
-    const shell = `onmessage = e => { const d = e.data; try { const [mesh, f] = new Function(...d.keys, d.code)(...d.vals); const r = mesh(f, d.X, d.Y, d.Z);
-      postMessage({ key: d.key, P: r.P, I: r.I }, [r.P.buffer, r.I.buffer]); } catch (err) { postMessage({ key: d.key, err: String(err && err.stack || err) }); } }; postMessage(0);`;
-    const n = Math.min(todo.length, Math.max(1, (navigator.hardwareConcurrency || 4) - 1), 8), live = new Set();
-    let url = null, left = todo.length, timer = 0;
-    const finish = () => { clearTimeout(timer); for (const w of live) w.terminate(); live.clear(); if (url) URL.revokeObjectURL(url); resolve(); };
-    const next = w => {
-      const j = todo.shift();
-      if (!j) { w.terminate(); live.delete(w); if (!live.size) finish(); return; }
-      w.job = j;
-      try {
-        const src = j.f.toString(), dk = src + '|' + Object.keys(j.env);
-        if (!SDF_DEPS.has(dk)) SDF_DEPS.set(dk, sdfDeps(src, Object.keys(j.env)));
-        const code = `'use strict';\n${SDF_DEPS.get(dk)}\nreturn [meshFieldCore, (${src})];`;
-        w.postMessage({ key: j.key, code, keys: Object.keys(j.env), vals: Object.values(j.env), X: j.X, Y: j.Y, Z: j.Z });
-      } catch (err) { console.warn('kinesis: SDF worker job not sent', err); w.job = null; if (--left === 0) finish(); else next(w); }
-    };
-    try {
-      url = URL.createObjectURL(new Blob([shell], { type: 'text/javascript' }));
-      for (let i = 0; i < n; i++) {
-        const w = new Worker(url); live.add(w);
-        w.onmessage = e => {
-          const d = e.data;
-          if (d === 0) { SDF_CACHE.pool = true; next(w); return; }
-          if (d.err) console.warn('kinesis: SDF worker failed, meshing on the main thread instead:', d.err.slice(0, 300));
-          else SDF_CACHE.done[d.key] = d;
-          w.job = null; if (--left === 0) finish(); else next(w);
-        };
-        w.onerror = e => { e.preventDefault(); w.terminate(); live.delete(w); if (w.job) { w.job = null; left--; } if (!left || !live.size) finish(); };
-      }
-    } catch { finish(); return; }
-    timer = setTimeout(() => { if (!SDF_CACHE.pool) finish(); }, 3000);   // no worker came up: mesh on the main thread
-  });
-}
+// Every part drawn through headSurface() now has a scanned shape: realBone() supplies it, this only holds the place.
+function headSurface() { return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setIndex([0, 1, 2]); }
 const LL_TARS = [['navicular', [0.068, 0.05, 0.047], [0.009, 0.012, 0.008]], ['cuboid', [0.1, 0.032, 0.035], [0.012, 0.012, 0.014]], ['cunMed', [0.06, 0.04, 0.068], [0.008, 0.014, 0.012]], ['cunInt', [0.071, 0.044, 0.066], [0.007, 0.01, 0.01]], ['cunLat', [0.082, 0.04, 0.064], [0.007, 0.011, 0.011]]];   // tarsals (left side): centre, half-size
 // mandible body: a curved sheet between the rounded lower border (L) and the alveolar ridge under the lower teeth (U)
 const MAND_L = [0, -0.0305, 0.0775, 0.015, -0.03, 0.0725, 0.027, -0.0285, 0.058, 0.036, -0.026, 0.037, 0.0425, -0.0215, 0.012, 0.0475, -0.0155, -0.009, 0.0495, -0.013, -0.0145];
@@ -143,15 +38,6 @@ const MAND_BODY = (() => {
 })();
 const chainOf = (A, r) => A.flatMap((v, i) => (i % 3 === 2 ? [v, r] : [v]));
 const MAND_LC = chainOf(MAND_L, 0.0058), MAND_UC = chainOf(MAND_U, 0.0042);
-// collect every mesh the build will ask for (same arguments as the calls in 2.7 and 2.12: a mismatch only costs time, and warns)
-SDF_COLLECT = [];
-for (const b of Object.values(llBuilders())) b();
-for (const sd of SIDES) for (const [, c, r] of LL_TARS) tarsalGeo(V(c[0] * sd.s, c[1], c[2]), r);
-headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
-headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022), { MAND_BODY, MAND_LC, MAND_UC });
-headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.075, 0.193, 0.003), headAxis(-0.126, 0.136, 0.003));
-const SDF_READY = sdfRun(SDF_COLLECT);
-SDF_COLLECT = null;
 
 // ─── 2.1 Renderer, scene, camera, controls ────────────────────────────────
 const canvas = document.getElementById('gl');
@@ -463,7 +349,6 @@ function makeSweepGeometry(S, R, hollow, colorAt) {
 function sweepFill(geo, curve, S, R, profile, refAt, hollow, girth = 1) {
   const pos = geo.attributes.position.array, fib = geo.attributes.fib.array, rings = S + 1, L = curve.getLength();
   const ud = geo.userData, frames = ud.frames || (ud.frames = new Float32Array(rings * 14));   // per ring: centre, n, b, t, rx, rz
-  const wrap = ud.wrap, fat = GIRTH.fat * (ud.fatK || 1);   // skin shrink-wrap: per-vertex radius scale over the tissue beneath, plus fat
   let hasPrev = false, rMax = 0; const prevN = V();
   for (let i = 0; i <= S; i++) {
     const t = i / S;
@@ -482,15 +367,7 @@ function sweepFill(geo, curve, S, R, profile, refAt, hollow, girth = 1) {
     frames.set([_c.x, _c.y, _c.z, _n.x, _n.y, _n.z, _b.x, _b.y, _b.z, _t.x, _t.y, _t.z, rx, rz], i * 14);
     for (let j = 0; j < R; j++) {
       const th = (j / R) * Math.PI * 2, cs = Math.cos(th), sn = Math.sin(th);
-      let kx = rx, kz = rz;
-      if (wrap) {
-        const w = wrap[i * R + j];
-        if (w > 0) {   // hug the tissue (plus fat), but keep 15% of the drawn fullness where the tissue sits deeper
-          const base = w * GIRTH.muscle + fat / ((rx + rz) / 2), k = Math.max(base, 0.15 + 0.85 * base);
-          kx = rx * k; kz = rz * k;
-        }
-      }
-      const ox = _n.x * cs * kx + _b.x * sn * kz, oy = _n.y * cs * kx + _b.y * sn * kz, oz = _n.z * cs * kx + _b.z * sn * kz;
+      const ox = _n.x * cs * rx + _b.x * sn * rz, oy = _n.y * cs * rx + _b.y * sn * rz, oz = _n.z * cs * rx + _b.z * sn * rz;
       const k = (i * R + j) * 3, q = (i * R + j) * 4;
       pos[k] = _c.x + ox; pos[k + 1] = _c.y + oy; pos[k + 2] = _c.z + oz;
       fib[q] = t * L; fib[q + 1] = cs; fib[q + 2] = sn;
@@ -523,10 +400,10 @@ function staticSweep(ptsW, profile, ref = V(0, 1, 0), S = 24, R = 10) {
 // Body build: skin (subcutaneous fat) and muscle girth follow body mass; bones keep their size.
 // At fixed height, mass ∝ girth², so the envelope scales with √(m/70). Muscle changes far less than fat.
 // The shrink-wrapped skin sits one fat layer above the tissue: ~1 cm at 70 kg, ~0.5 cm lean, ~2.5 cm at 130 kg.
-const GIRTH = { skin: 1, muscle: 1, fat: 0.0095 };
+const GIRTH = { muscle: 1, fat: 0 };
 function setBuild(mass) {
-  GIRTH.skin = Math.max(0.9, Math.sqrt(mass / 70)); GIRTH.muscle = Math.pow(mass / 70, 0.18);
-  GIRTH.fat = 0.005 + 0.0113 * Math.max(0, mass / 70 - 0.6);
+  GIRTH.muscle = Math.pow(mass / 70, 0.18);
+  const k = Math.sqrt(mass / 70) - 1; GIRTH.fat = k * (k > 0 ? 0.13 : 0.03);   // metres the skin moves out (or in) where the body stores most fat
 }
 // dynamic sweep following anchors that ride on the skeleton
 class Sweep {
@@ -586,9 +463,8 @@ class Sweep {
         out.copy(this._refs[k]).lerp(this._refs[k + 1], f);
       };
     }
-    const girth = this.geometry.userData.wrap ? 1 : GIRTH[this.struct?.kind] ?? 1;   // a wrapped skin takes its build from the fat layer
+    const girth = GIRTH[this.struct?.kind] ?? 1;
     sweepFill(this.geometry, curveThrough(this._pts), this.S, this.R, this.profileFn, refAt, this.hollow, girth);
-    this.filled = true;   // freshly drawn: blendSkin has to melt its joins again
     return true;
   }
 }
@@ -1017,7 +893,6 @@ function llBuilders() { return {
     return headSurface(f, headAxis(0.04, 0.14, 0.0025), headAxis(0.055, 0.49, 0.0025), headAxis(-0.04, 0.05, 0.0025));
   },
 }; }
-await SDF_READY;   // the worker meshing started in 2.0
 
 // sacrum, coccyx, hip bones
 {
@@ -1076,104 +951,6 @@ function headPoly(py, pz, P) {   // 2D polygon distance, P = [z0, y0, z1, y1, ..
 function headAxis(lo, hi, st) { const n = Math.max(2, Math.round((hi - lo) / st)), a = []; for (let i = 0; i <= n; i++) a.push(lo + (hi - lo) * i / n); return a; }
 // surface nets on a rectilinear grid: one vertex per cell the surface crosses, pulled onto the field, normals from its gradient.
 // Plain JS (no THREE, no outside state) so 2.0 can run it in a worker: returns positions P and triangle indices I.
-function meshFieldCore(f, X, Y, Z) {
-  const nx = X.length, ny = Y.length, nz = Z.length, F = new Float32Array(nx * ny * nz), nI = nx - 1, nJ = ny - 1;
-  // narrow band: sample a grid 2x coarser first and skip blocks whose corners all sit well clear of the surface
-  const C = 2, coarse = n => { const r = []; for (let i = 0; i < n; i += C) r.push(i); if (r[r.length - 1] !== n - 1) r.push(n - 1); return r; };
-  const IX = coarse(nx), IY = coarse(ny), IZ = coarse(nz), cx = IX.length, cy = IY.length, G = new Float32Array(cx * cy * IZ.length);
-  for (let c = 0, q = 0; c < IZ.length; c++) for (let b = 0; b < cy; b++) for (let a = 0; a < cx; a++, q++) G[q] = f(X[IX[a]], Y[IY[b]], Z[IZ[c]]);
-  const band = 1.1 * C * Math.max(X[1] - X[0], Y[1] - Y[0], Z[1] - Z[0]) * 1.733, done = new Uint8Array(nx * ny * nz);
-  for (let c = 0; c < IZ.length - 1; c++) for (let b = 0; b < cy - 1; b++) for (let a = 0; a < cx - 1; a++) {
-    let lo = Infinity, neg = 0;
-    for (let o = 0; o < 8; o++) { const g = G[((c + (o >> 2)) * cy + b + ((o >> 1) & 1)) * cx + a + (o & 1)]; lo = Math.min(lo, Math.abs(g)); if (g < 0) neg++; }
-    const far = lo > band && (neg === 0 || neg === 8), fill = neg ? -band : band;
-    for (let k = IZ[c]; k <= IZ[c + 1]; k++) for (let j = IY[b]; j <= IY[b + 1]; j++) for (let i = IX[a]; i <= IX[a + 1]; i++) {
-      const q = (k * ny + j) * nx + i; if (done[q]) continue;
-      if (far) F[q] = fill; else { F[q] = f(X[i], Y[j], Z[k]); done[q] = 1; }
-    }
-  }
-  // one vertex per mixed cell; S holds the inside bits, col the per-column count of a 2x2 row bundle, so a cell is 2 sums
-  const S = new Uint8Array(F.length); for (let q = 0; q < F.length; q++) S[q] = F[q] < 0 ? 1 : 0;
-  const cell = new Int32Array(nI * nJ * (nz - 1)).fill(-1), v = new Float32Array(8), col = new Uint8Array(nx);
-  let P = new Float64Array(3 * 4096), np = 0;
-  const E = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < nJ; j++) {
-    const r0 = (k * ny + j) * nx, r1 = r0 + nx, r2 = r0 + ny * nx, r3 = r2 + nx;
-    for (let i = 0; i < nx; i++) col[i] = S[r0 + i] + S[r1 + i] + S[r2 + i] + S[r3 + i];
-    for (let i = 0; i < nI; i++) {
-      const m = col[i] + col[i + 1];
-      if (m === 0 || m === 8) continue;
-      for (let c = 0; c < 8; c++) v[c] = F[((k + (c >> 2)) * ny + j + ((c >> 1) & 1)) * nx + i + (c & 1)];
-      let sx = 0, sy = 0, sz = 0, n = 0;
-      for (let o = 0; o < 24; o += 2) {
-        const a = E[o], b = E[o + 1];
-        if ((v[a] < 0) === (v[b] < 0)) continue;
-        const t = v[a] / (v[a] - v[b]), xa = X[i + (a & 1)], ya = Y[j + ((a >> 1) & 1)], za = Z[k + (a >> 2)], xb = X[i + (b & 1)], yb = Y[j + ((b >> 1) & 1)], zb = Z[k + (b >> 2)];
-        sx += xa + (xb - xa) * t; sy += ya + (yb - ya) * t; sz += za + (zb - za) * t; n++;
-      }
-      if (np + 3 > P.length) { const g = new Float64Array(P.length * 2); g.set(P); P = g; }
-      cell[(k * nJ + j) * nI + i] = np / 3; P[np++] = sx / n; P[np++] = sy / n; P[np++] = sz / n;
-    }
-  }
-  let idx = new Uint32Array(2 * np + 64), ni = 0;
-  const ci = (i, j, k) => cell[(k * nJ + j) * nI + i];
-  const quad = (a, b, c, d, flip) => {
-    if (a < 0 || b < 0 || c < 0 || d < 0) return;
-    if (ni + 6 > idx.length) { const g = new Uint32Array(idx.length * 2); g.set(idx); idx = g; }
-    if (flip) { idx[ni] = a; idx[ni + 1] = c; idx[ni + 2] = b; idx[ni + 3] = a; idx[ni + 4] = d; idx[ni + 5] = c; } else { idx[ni] = a; idx[ni + 1] = b; idx[ni + 2] = c; idx[ni + 3] = a; idx[ni + 4] = c; idx[ni + 5] = d; }
-    ni += 6;
-  };
-  for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-    const q = (k * ny + j) * nx + i, s0 = S[q];
-    if (s0 !== S[q + 1]) quad(ci(i, j - 1, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i, j - 1, k), !s0);
-    if (s0 !== S[q + nx]) quad(ci(i - 1, j, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i - 1, j, k), !s0);
-    if (s0 !== S[q + nx * ny]) quad(ci(i - 1, j - 1, k), ci(i, j - 1, k), ci(i, j, k), ci(i - 1, j, k), !s0);
-  }
-  P = P.subarray(0, np); idx = idx.subarray(0, ni);
-  const e = 0.0005, N = new Float32Array(P.length);
-  for (let q = 0; q < P.length; q += 3) {
-    let x = P[q], y = P[q + 1], z = P[q + 2];
-    // cell-average vertices sit a little inside convex edges: one gradient step pulls them onto the true surface
-    const d = f(x, y, z), gx = f(x + e, y, z) - f(x - e, y, z), gy = f(x, y + e, z) - f(x, y - e, z), gz = f(x, y, z + e) - f(x, y, z - e);
-    const g2 = gx * gx + gy * gy + gz * gz, gl = Math.sqrt(g2) || 1;
-    if (g2 > 1e-12) { const s = Math.max(-0.0012, Math.min(0.0012, d)) * 2 * e / g2 * 0.9; x -= gx * s; y -= gy * s; z -= gz * s; }
-    P[q] = x; P[q + 1] = y; P[q + 2] = z;
-    N[q] = gx / gl; N[q + 1] = gy / gl; N[q + 2] = gz / gl;
-  }
-  for (let t = 0; t < idx.length; t += 3) {   // wind every triangle to face along the field gradient
-    const a = idx[t] * 3, b = idx[t + 1] * 3, c = idx[t + 2] * 3;
-    const ux = P[b] - P[a], uy = P[b + 1] - P[a + 1], uz = P[b + 2] - P[a + 2], vx = P[c] - P[a], vy = P[c + 1] - P[a + 1], vz = P[c + 2] - P[a + 2];
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    if (nx * (N[a] + N[b] + N[c]) + ny * (N[a + 1] + N[b + 1] + N[c + 1]) + nz * (N[a + 2] + N[b + 2] + N[c + 2]) < 0) { const s = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = s; }
-  }
-  // Taubin smoothing: irons out grid ripple without shrinking. Neighbour lists in flat arrays, in first-seen order.
-  const nv = P.length / 3, off = new Uint32Array(nv + 1), deg = new Uint8Array(nv);
-  for (let t = 0; t < idx.length; t++) off[idx[t] + 1] += 2;
-  for (let q = 0; q < nv; q++) off[q + 1] += off[q];
-  const nb = new Uint32Array(off[nv]);
-  for (let t = 0; t < idx.length; t += 3) for (let a = 0; a < 3; a++) {
-    const q = idx[t + a], o = off[q];
-    for (let s = 1; s < 3; s++) {
-      const r = idx[t + (a + s) % 3]; let h = 0;
-      while (h < deg[q] && nb[o + h] !== r) h++;
-      if (h === deg[q]) nb[o + deg[q]++] = r;
-    }
-  }
-  const Q = new Float32Array(P.length);
-  for (let it = 0; it < 6; it++) {
-    const lam = it % 2 ? -0.53 : 0.5;
-    for (let q = 0; q < nv; q++) {
-      let sx = 0, sy = 0, sz = 0; const n = deg[q];
-      for (let h = off[q]; h < off[q] + n; h++) { const r = nb[h]; sx += P[r * 3]; sy += P[r * 3 + 1]; sz += P[r * 3 + 2]; }
-      Q[q * 3] = n ? P[q * 3] + lam * (sx / n - P[q * 3]) : P[q * 3];
-      Q[q * 3 + 1] = n ? P[q * 3 + 1] + lam * (sy / n - P[q * 3 + 1]) : P[q * 3 + 1];
-      Q[q * 3 + 2] = n ? P[q * 3 + 2] + lam * (sz / n - P[q * 3 + 2]) : P[q * 3 + 2];
-    }
-    for (let q = 0; q < P.length; q++) P[q] = Q[q];
-  }
-  return { P: new Float32Array(P), I: idx.slice() };
-}
-function meshField(f, X, Y, Z) { const r = meshFieldCore(f, X, Y, Z); return sdfGeo(r.P, r.I); }
 
 // ── skull: neurocranium + face (fields in AO-local metres)
 function headSkullField(x, y, z) {
@@ -1223,64 +1000,6 @@ function headSkullField(x, y, z) {
 }
 
 // ── head skin: soft tissue over the skull, with the features that read as a face (fields in AO-local metres)
-function headSkinField(x, y, z) {
-  const ax = Math.abs(x);
-  const yy = y - 0.075 * z, fw = 1 - 0.17 * smooth(-0.02, 0.085, z);
-  let d = headEll(ax / fw, yy, z, 0, 0.098, -0.012, 0.0755, 0.081, 0.098);                 // scalp over the vault, ~6 mm
-  d = headSmin(d, headEll(ax, y, z, 0, 0.082, 0.026, 0.05, 0.056, 0.07), 0.016);            // forehead
-  d = headSmin(d, headEll(ax, y, z, 0.05, 0.076, 0.03, 0.014, 0.03, 0.026), 0.016);         // temples over temporalis
-  d = headSmin(d, headEll(ax, y, z, 0.046, 0.04, -0.016, 0.024, 0.032, 0.03), 0.016);       // over the temporal bone and mastoid
-  d = headSmin(d, headEll(ax, y, z, 0, 0.04, 0.03, 0.07, 0.05, 0.06), 0.018);               // midface mass: cheekbone to cheekbone
-  d = headSmin(d, headEll(ax, y, z, 0, 0.01, 0.045, 0.052, 0.035, 0.055), 0.018);           // muzzle over the teeth
-  d = headSmin(d, headEll(ax, y, z, 0.045, 0.048, 0.06, 0.022, 0.016, 0.025), 0.014);       // malar eminence
-  d = headSmin(d, headEll(ax, y, z, 0.034, 0.047, 0.066, 0.022, 0.014, 0.022), 0.012);      // infraorbital cheek
-  d = headSmin(d, headEll(ax, y, z, 0.028, 0.087, 0.074, 0.02, 0.008, 0.015), 0.016);       // brow
-  d = headSmin(d, headEll(ax, y, z, 0.054, 0.014, 0.004, 0.011, 0.03, 0.024), 0.014);       // masseter
-  // jaw line as one smooth bar (body, gonial angle, up the ramus); the neck tube takes over below it
-  d = headSmin(d, headChain(ax, y, z, [0, -0.034, 0.075, 0.0105, 0.022, -0.03, 0.065, 0.0115, 0.038, -0.025, 0.045, 0.012, 0.047, -0.019, 0.016, 0.012, 0.05, -0.013, -0.01, 0.012, 0.053, 0.012, -0.015, 0.0115, 0.054, 0.03, -0.012, 0.011]), 0.016);
-  const zc = z + 26 * ax * ax;   // lips and chin follow the curve of the dental arch
-  d = headSmin(d, headEll(ax, y, zc, 0, -0.028, 0.086, 0.0165, 0.017, 0.0115), 0.012);    // chin
-  d = headSmax(d, (-0.0282 - 0.21 * z - y) * 0.978, 0.006);                                   // flat underside along the jaw line, meets the neck square-on
-  // collar: the neck tube ends in a flat cap (centre AO+(0,-0.0009,0.0052), axis tilted 25 deg back, r 0.056 x 0.058). A capped
-  // cylinder 3.5 mm proud of it, rigid with the head, hides the cap edge and stops just below it with a flat underside
-  const cy = y + 0.0009, cz = z - 0.0052, cs = 0.904 * cy - 0.428 * cz, qr = Math.hypot(ax * 1.036, 0.428 * cy + 0.904 * cz) - 0.0575, qs = Math.abs(cs - 0.037) - 0.039;
-  d = headSmin(d, Math.min(Math.max(qr, qs), 0) + Math.hypot(Math.max(qr, 0), Math.max(qs, 0)) - 0.004, 0.012);
-  if (ax < 0.058 && y > -0.03 && y < 0.1 && z > 0.06) {
-    // lips: upper lip and philtrum, vermilions, the mouth line
-    d = headSmin(d, headEll(ax, y, zc, 0, 0.019, 0.086, 0.027, 0.013, 0.018), 0.008);
-    d = headSmin(d, headEll(ax, y, zc, 0, 0.0105, 0.095, 0.022, 0.0058, 0.0125), 0.005);
-    d = headSmin(d, headEll(ax, y, zc, 0, -0.0015, 0.093, 0.02, 0.0065, 0.0115), 0.005);
-    d = headSmax(d, -headEll(ax, y, zc, 0, 0.0045, 0.1, 0.0245, 0.0012, 0.012), 0.0015);
-    // nose: pyramid, dorsum, tip lobules, alae, columella, nostrils
-    d = headSmin(d, headCap(ax * 1.25, y, z, 0, 0.074, 0.086, 0, 0.036, 0.103, 0.006, 0.014), 0.008);
-    d = headSmin(d, headCap(ax * 1.6, y, z, 0, 0.077, 0.092, 0, 0.042, 0.119, 0.0042, 0.0062), 0.006);
-    d = headSmin(d, headEll(ax, y, z, 0.004, 0.0368, 0.117, 0.0072, 0.008, 0.0085), 0.005);
-    d = headSmin(d, headCap(ax, y, z, 0.0128, 0.03, 0.099, 0.0092, 0.0315, 0.1105, 0.006, 0.005), 0.007);
-    d = headSmin(d, headCap(ax * 1.2, y, z, 0, 0.0315, 0.116, 0, 0.0275, 0.101, 0.0038, 0.0042), 0.005);
-    d = headSmax(d, -headEll(ax, y, z, 0.0072, 0.0262, 0.106, 0.0038, 0.0054, 0.0056), 0.003);   // over two grid cells each way, or the rim meshes as pits
-    // eyes: hollow under the brow, the closed lids over the globe, and the lash line where they meet
-    d = headSmax(d, -headEll(ax, y, z, 0.033, 0.07, 0.1, 0.017, 0.01, 0.012), 0.006);
-    d = headSmin(d, headEll(ax, y, z, 0.033, 0.0655, 0.0775, 0.0135, 0.012, 0.0125), 0.004);
-    // (a soft dent that fades out before the corners: a slot cut to the corners is thinner than the grid there and tears)
-    const ex = ax - 0.033, yl = 0.0615 + 0.005 * (ex / 0.0135) ** 2;
-    d += 0.0018 * Math.exp(-(((y - yl) / 0.0023) ** 2)) * (1 - smooth(0.009, 0.0145, Math.abs(ex))) * smooth(0.074, 0.08, z);
-  }
-  if (ax > 0.058 && y > 0.008 && y < 0.1 && z > -0.06 && z < 0.026) {
-    // ear: a plate flaring out behind, rolled helix rim, antihelix, concha bowl, tragus (u up the ear, v forward, w out)
-    const py = y - 0.055, pz = z + 0.016, u = py * 0.966 - pz * 0.259, v = pz * 0.966 + py * 0.259, w = (ax - 0.077 + 0.3 * v) / 1.044;
-    const e2 = (a, b, ra, rb) => { const k0 = Math.hypot(a / ra, b / rb), k1 = Math.hypot(a / ra / ra, b / rb / rb); return k0 * (k0 - 1) / k1; };
-    const s = headSmin(e2(u - 0.005, v, 0.026, 0.0172), e2(u + 0.019, v - 0.003, 0.0115, 0.0095), 0.008), q = Math.abs(w) - 0.0022;
-    let ear = Math.min(Math.max(s, q), 0) + Math.hypot(Math.max(s, 0), Math.max(q, 0)) - 0.0008;
-    const rr = 0.0032 * smooth(-0.024, -0.012, u);
-    if (rr > 0.0004) ear = headSmin(ear, Math.hypot(s + 0.0032, w - 0.0012) - rr, 0.002);                       // helix
-    ear = headSmin(ear, headChain(u, v, w, [0.017, -0.003, 0.0025, 0.0022, 0.004, -0.009, 0.003, 0.0024, -0.01, -0.007, 0.003, 0.0024, -0.016, 0.0, 0.0025, 0.0022]), 0.002);   // antihelix to antitragus
-    ear = headSmin(ear, headCap(u, v, w, 0.006, -0.008, 0.003, 0.016, 0.006, 0.0025, 0.002, 0.0018), 0.002);     // superior crus
-    ear = headSmax(ear, -headEll(u, v, w, -0.004, 0.004, 0.0045, 0.0105, 0.0075, 0.0045), 0.0015);           // concha
-    ear = headSmin(ear, headEll(u, v, w, -0.006, 0.015, 0.003, 0.0045, 0.006, 0.0035), 0.002);                // tragus
-    d = headSmin(d, ear, 0.004);
-  }
-  return d;
-}
 
 function headMandibleField(x, y, z) {
   const ax = Math.abs(x);
@@ -1891,278 +1610,46 @@ for (const [base, pts] of Object.entries(CENTRAL_VESSELS)) {
 
 // ─── 2.12 Skin envelope (Layer 0) ─────────────────────────────────────────
 const SKIN_ST = defStruct({ id: 'skin', base: 'skin', kind: 'skin', layer: 'skin', region: 'body', side: 'C', info: SKIN });
-// Monotone cubic through the table rows: an ease per interval stood still at every row, which terraced the torso into
-// horizontal bands; this keeps the slope running through the rows and still never overshoots the drawn radii.
-function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance from start
-  const n = rows.length, M = rows.map(() => [0, 0, 0, 0]), v = (i, c) => rows[i][c + 1] || 0;
-  for (let c = 0; c < 4; c++) for (let i = 0; i < n; i++) {
-    const h0 = i ? rows[i][0] - rows[i - 1][0] : 0, h1 = i < n - 1 ? rows[i + 1][0] - rows[i][0] : 0;
-    const s0 = i ? (v(i, c) - v(i - 1, c)) / h0 : 0, s1 = i < n - 1 ? (v(i + 1, c) - v(i, c)) / h1 : 0;
-    M[i][c] = !i ? s1 : i === n - 1 ? s0 : s0 * s1 <= 0 ? 0 : 3 * (h0 + h1) / ((2 * h1 + h0) / s0 + (h1 + 2 * h0) / s1);
-  }
-  return (t, d) => {
-    let i = 0; while (i < n - 2 && d > rows[i + 1][0]) i++;
-    const h = rows[i + 1][0] - rows[i][0], f = clamp((d - rows[i][0]) / h, 0, 1), f2 = f * f, f3 = f2 * f, out = [0, 0, 0, 0];
-    for (let c = 0; c < 4; c++) out[c] = v(i, c) * (2 * f3 - 3 * f2 + 1) + v(i + 1, c) * (3 * f2 - 2 * f3) + h * (M[i][c] * (f3 - 2 * f2 + f) + M[i + 1][c] * (f3 - f2));
-    return out;
-  };
-}
-// Trunk, buttocks and thighs are separate tubes, so on their own they meet in hard crossing lines. BLEND lists them; after
-// every redraw blendSkin() reads the tubes back as distance fields, takes one smooth union of all five and moves each
-// vertex near a crossing onto it, with its normal. Both sides of a crossing then lie on the same surface with the same
-// shading, so the join disappears in any pose, without a second mesh to skin.
-const BLEND = { ready: false, tubes: [], kSide: 0.012, kThigh: 0.004, kBack: 0.04, kLeg: 0.046 };   // tubes: trunk, buttock R/L, leg R/L; k = width of each melt (m)
-function blendTube(sw, tMax) { BLEND.tubes.push({ sw, n: Math.round(sw.S * tMax), i: 0, d: 0, x: 0, y: 0, z: 0 }); }   // only rings up to tMax take part
-// signed distance (first order) and gradient of one tube at a point → T.d, T.x/y/z. `hop` walks from the last ring found.
-function tubeDist(T, x, y, z, hop) {
-  const g = T.sw.geometry.userData, F = g.frames, W = T.k, R = T.sw.R, S = T.sw.S, top = Math.min(S, T.n + 6);
-  const d2 = i => { const o = i * 14, a = x - F[o], b = y - F[o + 1], c = z - F[o + 2]; return a * a + b * b + c * c; };
-  let i = T.i, bd = d2(i);
-  if (hop) for (;;) {
-    const a = i ? d2(i - 1) : Infinity, b = i < top ? d2(i + 1) : Infinity;
-    if (a < bd && a <= b) { i--; bd = a; } else if (b < bd) { i++; bd = b; } else break;
-  } else for (let q = 0; q <= top; q++) { const v = d2(q); if (v < bd) { bd = v; i = q; } }
-  T.i = i;
-  const far = Math.sqrt(bd) - T.reach; if (far > 0.05) { T.d = far; T.x = T.y = T.z = 0; return; }   // wider than any melt: no part in it
-  const pl = q => { const o = q * 14; return (x - F[o]) * F[o + 9] + (y - F[o + 1]) * F[o + 10] + (z - F[o + 2]) * F[o + 11]; };
-  let s = pl(i); if ((s < 0 && i > 0) || i === S) { i--; s = pl(i); }
-  const s1 = pl(i + 1), den = s - s1, f = clamp(den > 1e-6 ? s / den : 0, 0, 1);   // between the two ring planes, so a ring's own vertices read exactly 0
-  const past = i === 0 && s < 0 ? -s : i === S - 1 && s1 > 0 ? s1 : 0, mid = past > 0 ? 0 : 1;   // past an open end: distance to a rounded tip
-  let e = 0, gx = 0, gy = 0, gz = 0;
-  for (let q = 0; q < 2; q++) {
-    const o = (i + q) * 14, wt = q ? f : 1 - f, dx = x - F[o], dy = y - F[o + 1], dz = z - F[o + 2], rx = F[o + 12], rz = F[o + 13];
-    const u = (dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / rx, v = (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / rz;
-    const j = (Math.atan2(v, u) / (Math.PI * 2) + 1) * R, j0 = Math.floor(j), fj = j - j0, ja = (i + q) * R + j0 % R, jb = (i + q) * R + (j0 + 1) % R, k = W[ja] * (1 - fj) + W[jb] * fj;
-    const h = Math.max(Math.hypot(u, v), 0.05), eq = h / k, a = wt * u / (h * k * rx), b = wt * v / (h * k * rz), c = -wt * Math.min(eq, 1.25) * (T.s[ja] * (1 - fj) + T.s[jb] * fj) * mid;   // c: the taper along the tube (capped: far off it would understate the distance)
-    e += eq * wt;
-    gx += a * F[o + 3] + b * F[o + 6] + c * F[o + 9]; gy += a * F[o + 4] + b * F[o + 7] + c * F[o + 10]; gz += a * F[o + 5] + b * F[o + 8] + c * F[o + 11];
-  }
-  const gl = Math.max(Math.hypot(gx, gy, gz), 0.5 / Math.max(F[i * 14 + 12], F[i * 14 + 13]));   // the floor holds on the axis, where the gradient dies
-  T.d = (e - 1) / gl; T.x = gx / gl; T.y = gy / gl; T.z = gz / gl;
-  if (past > 0) {   // round off the end: a flat cap made the distance jump at its rim, which crumpled the skin between the thighs
-    const o = s < 0 ? 0 : S * 14, re = (F[o + 12] + F[o + 13]) / 2, r = Math.max(T.d + re, 0), l = Math.max(Math.hypot(r, past), 1e-6), a = r / l, b = (s < 0 ? -past : past) / l;
-    T.x = T.x * a + F[o + 9] * b; T.y = T.y * a + F[o + 10] * b; T.z = T.z * a + F[o + 11] * b; T.d = l - re;
-  }
-}
-function smoothUnion(o, a, b, k) {   // polynomial smooth minimum of two distances, with the matching gradient
-  const h = Math.max(k - Math.abs(a.d - b.d), 0) / k, wb = a.d < b.d ? h / 2 : 1 - h / 2, d = Math.min(a.d, b.d) - h * h * k / 4;
-  const x = a.x + (b.x - a.x) * wb, y = a.y + (b.y - a.y) * wb, z = a.z + (b.z - a.z) * wb;
-  o.d = d; o.x = x; o.y = y; o.z = z; return o;
-}
-function blendSkin() {
-  const B = BLEND, Q = B.tubes;
-  if (!B.ready || !Q.some(T => T.sw.filled)) return;
-  for (const T of Q) if (!T.sw.filled) T.sw.update(true);   // a neighbour still holds its last melt: redraw it plain first
-  for (const T of Q) {   // each vertex's radius over the drawn ellipse, read back before anything moves
-    const { S, R, geometry: g } = T.sw, F = g.userData.frames, P = g.attributes.position.array; T.k = T.k || new Float32Array((S + 1) * R); T.s = T.s || new Float32Array((S + 1) * R);
-    for (let i = 0; i <= S; i++) for (let j = 0, o = i * 14; j < R; j++) {
-      const q = (i * R + j) * 3, dx = P[q] - F[o], dy = P[q + 1] - F[o + 1], dz = P[q + 2] - F[o + 2];
-      T.k[i * R + j] = Math.hypot((dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / F[o + 12], (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / F[o + 13]);
-    }
-    for (let i = 0; i <= S; i++) {   // and how fast it widens along the tube, as a share of itself (centred, so normals do not facet ring by ring)
-      const a = Math.max(0, i - 1), b = Math.min(S, i + 1), A = a * 14, C = b * 14, ds = Math.max(Math.hypot(F[C] - F[A], F[C + 1] - F[A + 1], F[C + 2] - F[A + 2]), 1e-4);
-      const ease = smooth(0, 4, i) * smooth(0, 4, S - i);   // eased out at the tips, where the distance carries on without a taper
-      for (let j = 0; j < R; j++) { const r0 = T.k[a * R + j] * (F[A + 12] + F[A + 13]), r1 = T.k[b * R + j] * (F[C + 12] + F[C + 13]); T.s[i * R + j] = ease * (r1 - r0) / ds / (T.k[i * R + j] * (F[i * 14 + 12] + F[i * 14 + 13])); }
-    }
-    T.reach = 0; for (let i = 0; i <= Math.min(S, T.n + 6); i++) for (let j = 0; j < R; j++) T.reach = Math.max(T.reach, T.k[i * R + j] * Math.max(F[i * 14 + 12], F[i * 14 + 13]));
-    T.sw.filled = false;
-  }
-  const s1 = {}, s2 = {}, s3 = {}, deep = 0.016;
-  const field = (x, y, z, hop) => {
-    for (const T of Q) tubeDist(T, x, y, z, hop);
-    return smoothUnion(s1, smoothUnion(s1, Q[0], smoothUnion(s2, Q[1], Q[2], B.kSide), B.kBack), smoothUnion(s3, Q[3], Q[4], B.kThigh), B.kLeg);
-  };
-  for (const T of Q) {
-    const { S, R, geometry: g } = T.sw, P = g.attributes.position.array, N = g.attributes.normal.array, last = (S + 1) * R;
-    const nv = (T.n + 1) * R;
-    for (let q = 0; q < nv * 3; q += 3) {
-      let x = P[q], y = P[q + 1], z = P[q + 2], f = field(x, y, z, q % 24 !== 0);   // a full ring search every eighth vertex; its neighbours walk on from there
-      const own = -f.d; if (own < 2e-4) continue;   // no neighbour near enough to matter
-      const iso = Math.min(0, deep - own);   // vertices well inside a neighbour stay hidden, sinking away gradually
-      for (let it = 0; it < 4; it++) {
-        const m = clamp(iso - f.d, -0.012, 0.012); x += f.x * m; y += f.y * m; z += f.z * m;
-        if (Math.abs(m) < 3e-4) break;
-        f = field(x, y, z, true);
-      }
-      P[q] = x; P[q + 1] = y; P[q + 2] = z;
-      const w = smooth(0, 0.004, own), nx = N[q] + (f.x - N[q]) * w, ny = N[q + 1] + (f.y - N[q + 1]) * w, nz = N[q + 2] + (f.z - N[q + 2]) * w, l = Math.hypot(nx, ny, nz) || 1;
-      N[q] = nx / l; N[q + 1] = ny / l; N[q + 2] = nz / l;
-    }
-    for (let c = 0; c < 2; c++) {   // cap centres follow the middle of their melted ring, so an end closes flat: no hole, no point
-      const o = (last + c) * 3, F = g.userData.frames;
-      for (let a = 0; a < 3; a++) { let m = 0; for (let j = 0; j < R; j++) m += P[(c * S * R + j) * 3 + a]; P[o + a] = m / R; N[o + a] = F[c * S * 14 + 9 + a] * (c ? 1 : -1); }
-    }
-  }
-}
+// One scanned skin (00-skin.js, made by tools/bones/skin.py) that follows the joints: every vertex rides on up to four bones,
+// weighted. It is cut into six pieces by body region, so each region can fade by itself; the pieces share their vertices.
+// The work happens only while some of the skin can be seen (SKIN_MESH.dirty waits until then).
+const SKIN_MESH = { dirty: true, girth: -1 };
 {
-  // trunk, crotch to neck base: buttocks and hips at the bottom (its cap hides between the thighs), waist, ribcage,
-  // and a top that narrows into the neck so the trapezius slope carries the shoulder line instead of a flat shelf
-  // (the axis stays nearly straight in depth: a kink here bunches the back's rings into a crease)
-  const torso = new Sweep({
-    anchors: [['pelvis', 0, 0.8, -0.02], ['pelvis', 0, 0.93, -0.012], ['@L4', 0, 0, 0.034], ['@L2', 0, 0, 0.034], ['thorax', 0, 1.22, -0.002], ['thorax', 0, 1.33, -0.006], ['thorax', 0, 1.43, -0.016], ['thorax', 0, 1.505, -0.03]].map(p => mkAnchor(p, 'C')),
-    S: 84, R: 44,
-    profile: tableProfile([[0, 0.008, 0.014, 0, 0.012], [0.02, 0.025, 0.036, 0, 0.012], [0.045, 0.052, 0.06, 0, 0.012], [0.07, 0.088, 0.082, 0, 0.012], [0.1, 0.132, 0.103, 0, 0.011], [0.125, 0.158, 0.111, 0, 0.01], [0.155, 0.17, 0.112, 0, 0.01], [0.195, 0.167, 0.109, 0, 0.011], [0.255, 0.156, 0.104, 0, 0.013], [0.305, 0.149, 0.104, 0, 0.014], [0.405, 0.15, 0.11, 0, 0.011], [0.505, 0.156, 0.115, 0, 0.009], [0.575, 0.158, 0.118, 0, 0.012], [0.615, 0.15, 0.106, 0, 0.008], [0.645, 0.128, 0.088, 0, 0.004], [0.67, 0.1, 0.07], [0.695, 0.066, 0.056], [0.715, 0.045, 0.045]]),
-  });
-  addSweepMesh(SKIN_ST, torso, 'skin', { regionFn: p => (p.y > 1.2 ? 'thorax' : 'core') });
-  blendTube(torso, 0.4);
-  // buttocks: one mass per side over gluteus maximus, meeting at the natal cleft, ending in the gluteal fold over the thigh
-  for (const s of [1, -1]) {
-    const bt = new Sweep({ anchors: [[0.062, 1.03, -0.042], [0.072, 0.93, -0.074], [0.071, 0.855, -0.066], [0.074, 0.812, -0.036]].map(([x, y, z]) => anchorAt(FR.C.pelvis, V(x * s, y, z))), S: 20, R: 20,
-      profile: tableProfile([[0, 0.02, 0.02], [0.05, 0.05, 0.046], [0.11, 0.07, 0.066], [0.17, 0.068, 0.064], [0.21, 0.048, 0.043], [0.228, 0.028, 0.024], [0.24, 0.006, 0.006]]) });
-    bt.noWrap = true; blendTube(bt, 1);
-    addSweepMesh(SKIN_ST, bt, 'skin', { region: 'core' });
-  }
-  const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: tableProfile([[0, 0.07, 0.064], [0.05, 0.06, 0.06], [0.09, 0.055, 0.058], [0.2, 0.056, 0.058]]) });
-  neck.noWrap = true;
-  addSweepMesh(SKIN_ST, neck, 'skin', { region: 'head' });
-  const hs = headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.075, 0.193, 0.003), headAxis(-0.126, 0.136, 0.003));
-  attachMesh(FR.C.head, hs.translate(AO.x, AO.y, AO.z), SKIN_ST, 'skin', { region: 'head' });
-  for (const sd of SIDES) {
-    const k = sd.k, F = FR[k];
-    // arm: starts at the base of the neck on the shoulder girdle and runs along the trapezius ridge to the acromion,
-    // where it turns down; the outside of that turn is the deltoid cap. Ends past the knuckles as the palm.
-    // (Along the ridge the first radius is its height and the second its depth; down the arm, width and depth.)
-    const arm = new Sweep({
-      anchors: [['scap', 0.07, 1.475, -0.035], ['scap', 0.15, 1.44, -0.026], ['hum', 0.196, 1.36, -0.022], ['hum', 0.2, 1.28, -0.022], ['elb', 0.19, 1.105, -0.03], ['rad', 0.2, 1.0, -0.025], ['hand', 0.195, 0.86, -0.027], ['hand', 0.193, 0.8, -0.022], ['hand', 0.193, 0.756, -0.021], ['hand', 0.193, 0.745, -0.021]].map(p => mkAnchor(p, k)),
-      S: 72, R: 22,
-      profile: tableProfile([[0, 0.014, 0.018], [0.025, 0.026, 0.042], [0.06, 0.032, 0.05], [0.1, 0.044, 0.054], [0.15, 0.05, 0.055], [0.22, 0.048, 0.05], [0.31, 0.044, 0.046], [0.4, 0.04, 0.04], [0.437, 0.037, 0.037], [0.52, 0.04, 0.036], [0.62, 0.033, 0.028], [0.684, 0.028, 0.019], [0.7, 0.029, 0.018], [0.72, 0.031, 0.0155, 0, 0.002], [0.765, 0.031, 0.0145, 0, 0.002], [0.783, 0.029, 0.0115, 0, 0.001], [0.795, 0.022, 0.007], [0.801, 0.012, 0.004]]),
-    });
-    arm.wrapEnd = 0.69;   // past the wrist the hand is drawn: wrapping it swallowed the thumb into a mitten
-    addSweepMesh(SKIN_ST, arm, 'skin', { region: 'ul' + k });
-    // the palm above is a flat core; each finger is a ray from the carpus along its metacarpal, so the rays round off
-    // the palm's edges, ridge the back of the hand, swell into the knuckle line and run on as the fingers
-    const s = sd.s, H = (x, y, z) => anchorAt(F.hand, V(x * s, y, z)), cumD = an => { const p = an.map(a => a.getWorldPosition(V())); let d = 0; return p.map((q, i) => (d += i ? q.distanceTo(p[i - 1]) : 0)); };
-    const FXH = [0.2205, 0.202, 0.1835, 0.165], MCB = [0.208, 0.1975, 0.187, 0.177], FSC = [0.98, 1, 0.95, 0.85];
-    F.fingers.forEach((f, fi) => {
-      const x = FXH[fi] * s, L0 = f.lens[0], L1 = f.lens[1], c = FSC[fi];
-      const h = V(x, f.yh, -0.022), an = [H(MCB[fi], 0.834, -0.027), H((MCB[fi] + FXH[fi]) / 2, 0.79, -0.026), anchorAt(f.mcp, h), anchorAt(f.pip, h.clone().add(V(0, -L0, 0.001))), anchorAt(f.dip, h.clone().add(V(0, -L0 - L1, 0.0015))), anchorAt(f.dip, h.clone().add(V(0, -L0 - L1 - f.lens[2] - 0.0035, 0.002)))];
-      const [, , a, b, e, g] = cumD(an), rp = fi === 0 || fi === 3 ? 0.0115 : 0.0102;   // the outer rays are the palm's rounded edges
-      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 26, R: 12, profile: tableProfile([[0, 0.004, 0.004], [0.025, rp, 0.0095], [a - 0.012, rp * 0.98, 0.0098], [a, 0.0098 * c, 0.0094 * c, 0, -0.0012], [a + 0.012, 0.0088 * c, 0.008 * c], [b, 0.0086 * c, 0.008 * c, 0, -0.0006], [b + 0.008, 0.0078 * c, 0.0072 * c], [e, 0.0076 * c, 0.007 * c], [e + 0.006, 0.0073 * c, 0.0068 * c, 0, 0.0006], [g - 0.005, 0.0068 * c, 0.006 * c, 0, 0.0008], [g, 0.003, 0.0025]]) }), 'skin', { region: 'ul' + k });
-    });
-    // hypothenar eminence: the fleshy ulnar edge of the palm
-    { const an = [H(0.18, 0.846, -0.02), H(0.17, 0.805, -0.017), H(0.165, 0.768, -0.02)], [, , L] = cumD(an);
-      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 12, R: 12, profile: tableProfile([[0, 0.006, 0.006], [0.025, 0.0125, 0.011], [L - 0.025, 0.0115, 0.0105], [L, 0.005, 0.005]]) }), 'skin', { region: 'ul' + k }); }
-    // thumb with the thenar eminence: a thick root palmar to the first metacarpal that thins into the thumb, and the web to the index
-    {
-      const T = F.thumb, ip = T.head.clone().addScaledVector(T.dir, T.lens[0]);
-      const an = [H(0.204, 0.838, -0.022), H(0.217, 0.808, -0.011), anchorAt(T.mcp, T.head.clone()), anchorAt(T.ip, ip), anchorAt(T.ip, ip.clone().addScaledVector(T.dir, T.lens[1] + 0.004))];
-      const [, d1, d2, d3, d4] = cumD(an);
-      addSweepMesh(SKIN_ST, new Sweep({ anchors: an, S: 24, R: 12, profile: tableProfile([[0, 0.006, 0.006], [0.018, 0.0155, 0.0135], [d1, 0.016, 0.0135], [d2, 0.0118, 0.0104], [d2 + 0.012, 0.0104, 0.0094], [d3, 0.0105, 0.0092], [d3 + 0.012, 0.0096, 0.0086], [d4 - 0.005, 0.0088, 0.0076], [d4, 0.0035, 0.003]]) }), 'skin', { region: 'ul' + k });
-    }
-    // leg: rises inside the trunk so the hip, groin and gluteal folds are crossings of two smooth surfaces, not a rim
-    const leg = new Sweep({
-      anchors: [['pelvis', 0.072, 1.0, -0.014], ['pelvis', 0.088, 0.915, -0.005], ['fem', 0.1, 0.75, 0.0], ['tib', 0.09, 0.49, 0.0], ['tib', 0.085, 0.3, -0.01], ['tib', 0.08, 0.13, -0.005], ['foot', 0.08, 0.075, -0.005], ['foot', 0.08, 0.045, -0.002]].map(p => mkAnchor(p, k)),
-      S: 68, R: 32,
-      profile: tableProfile([[0, 0.026, 0.03], [0.03, 0.046, 0.05], [0.07, 0.066, 0.068], [0.12, 0.081, 0.081], [0.18, 0.083, 0.083], [0.32, 0.071, 0.07], [0.47, 0.055, 0.055], [0.51, 0.05, 0.052], [0.62, 0.05, 0.056, 0, -0.012], [0.69, 0.048, 0.052, 0, -0.01], [0.82, 0.034, 0.034], [0.88, 0.031, 0.031], [0.925, 0.036, 0.032], [0.955, 0.02, 0.018]]),
-    });
-    addSweepMesh(SKIN_ST, leg, 'skin', { region: 'll' + k }); blendTube(leg, 0.3);
-    // foot (drawn, not wrapped): round heel, high instep, wide flat ball, toes rounding off; the big toe stands proud
-    const foot = new Sweep({
-      anchors: [['foot2', 0.08, 0.032, -0.068], ['foot2', 0.08, 0.038, -0.03], ['foot2', 0.08, 0.036, 0.03], ['foot2', 0.083, 0.026, 0.09], ['foot2', 0.086, 0.018, 0.145], ['foot2', 0.088, 0.014, 0.176], ['foot2', 0.089, 0.012, 0.192]].map(p => mkAnchor(p, k)),
-      S: 30, R: 20,
-      profile: tableProfile([[0, 0.014, 0.016], [0.012, 0.026, 0.028], [0.03, 0.031, 0.034], [0.07, 0.033, 0.042, 0, 0.004], [0.11, 0.037, 0.038, 0, 0.002], [0.16, 0.042, 0.03], [0.21, 0.046, 0.021], [0.235, 0.042, 0.016], [0.252, 0.034, 0.012], [0.262, 0.02, 0.008]]),
-    });
-    foot.noWrap = true;
-    addSweepMesh(SKIN_ST, foot, 'skin', { region: 'll' + k });
-    const toe = new Sweep({ anchors: [['foot2', 0.06, 0.02, 0.13], ['foot2', 0.061, 0.014, 0.17], ['foot2', 0.061, 0.012, 0.207]].map(p => mkAnchor(p, k)), S: 12, R: 12, profile: tableProfile([[0, 0.012, 0.011], [0.04, 0.0112, 0.0098], [0.07, 0.0098, 0.0085], [0.078, 0.004, 0.0035]]) });
-    toe.noWrap = true;
-    addSweepMesh(SKIN_ST, toe, 'skin', { region: 'll' + k });
+  const h = SKIN_HEAD, n = h.nv, bytes = await unpack(SKIN_DATA), d = new Uint16Array(bytes, 0, n * 3), P = new Float32Array(n * 3);
+  for (let c = 0; c < 3; c++) for (let i = 0, a = 0; i < n; i++) { a = (a + d[c * n + i]) & 65535; P[i * 3 + c] = h.b[c] + a * h.s; }   // stored as differences
+  const at = Math.ceil(n * 6 / 4) * 4, e = new Int32Array(bytes, at, h.ni), I = new Uint32Array(h.ni);
+  for (let i = 0, a = 0; i < h.ni; i++) I[i] = a += e[i];
+  const frameOf = {}; scene.traverse(o => { if (o.isMesh && o.userData.sid && !o.userData.inner) frameOf[o.userData.sid] ??= o.parent; });   // the joint frame each bone hangs from
+  const end = at + h.ni * 4, whole = new THREE.BufferGeometry();
+  whole.setAttribute('position', new THREE.BufferAttribute(P, 3)); whole.setIndex(new THREE.BufferAttribute(I, 1)); whole.computeVertexNormals();
+  const pos = new THREE.BufferAttribute(P.slice(), 3).setUsage(THREE.DynamicDrawUsage), nor = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
+  Object.assign(SKIN_MESH, { whole, scan: P.slice(), out: whole.attributes.normal.array.slice(), pos, nor, box: new THREE.Box3(), ball: new THREE.Sphere(),
+    bone: new Uint8Array(bytes, end, n * 4), weight: new Uint8Array(bytes, end + n * 4, n * 4), fat: new Uint8Array(bytes, end + n * 8, n),
+    frames: h.bones.map(b => frameOf[b]), undo: h.rest.map(m => new THREE.Matrix4().fromArray(m).invert()), mats: new Float32Array(h.bones.length * 12) });
+  for (const [name, start, count] of h.parts) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setIndex(new THREE.BufferAttribute(I.slice(start, start + count), 1));
+    g.boundingBox = SKIN_MESH.box; g.boundingSphere = SKIN_MESH.ball; g.computeBoundingBox = g.computeBoundingSphere = () => {};   // shared, kept by poseSkin()
+    const m = new THREE.Mesh(g, matFor(SKIN_ST, 'skin')); m.userData.sid = 'skin'; m.userData.region = name; m.matrixAutoUpdate = false;
+    if (name === 'trunk') m.userData.regionFn = p => (p.y > 1.2 ? 'thorax' : 'core');
+    tissueRoot.add(m);
   }
 }
-// Shrink-wrap (run once at rest): for every ring and angle of the trunk, limb and foot skin, find the outermost
-// tissue beneath it (muscle, bone, nerve, vessel of the same body region) as a scale of the drawn radius.
-// The skin then sits one fat layer above that, so the deltoid, pecs and quadriceps shape the surface,
-// and nothing pokes through it. Gaps between structures are bridged, then the field is smoothed like soft tissue.
-function wrapSkin() {
-  const ACCEPT = { body: ['thorax', 'core'], ulR: ['ulR'], ulL: ['ulL'], llR: ['llR'], llL: ['llL'] };
-  const FATK = { body: 0.9, ul: 0.6, ll: 0.8, foot: 0.4 };
-  const pts = {};   // region → flat world positions (subsampled)
-  const p = V();
-  for (const st of STRUCT.values()) {
-    if (st.kind === 'skin') continue;
-    for (const m of st.meshes) {
-      if (m.userData.inner) continue;
-      const reg = m.userData.region || st.region, pa = m.geometry.attributes.position, step = Math.max(1, Math.floor(pa.count / 500));
-      const arr = pts[reg] || (pts[reg] = []);
-      m.updateMatrixWorld(true);
-      for (let i = 0; i < pa.count; i += step) { p.fromBufferAttribute(pa, i).applyMatrix4(m.matrixWorld); arr.push(p.x, p.y, p.z); }
-    }
+function poseSkin(force = false) {
+  const K = SKIN_MESH; if (!K.dirty || !(force || SKIN_ST.mats.some(m => m.visible))) return;
+  K.dirty = false;
+  const n = SKIN_HEAD.nv, P = K.whole.attributes.position, N = K.whole.attributes.normal, p = P.array, q = N.array, M = K.mats, m = new THREE.Matrix4();
+  if (K.girth !== GIRTH.fat) {   // body mass changed: fill out from the scanned build, most at the belly and hips, hardly at the hands and head
+    K.girth = GIRTH.fat;
+    for (let i = 0; i < n; i++) { const o = GIRTH.fat * K.fat[i] / 255 + (GIRTH.muscle - 1) * 0.03; for (let c = i * 3; c < i * 3 + 3; c++) p[c] = K.scan[c] + K.out[c] * o; }
+    K.whole.computeVertexNormals();
   }
-  for (const sw of STRUCT.get('skin').sweeps) {
-    if (sw.S < 28 || sw.noWrap) continue;   // hands, feet and neck keep their drawn shape
-    const reg = sw.mesh.userData.region, accept = ACCEPT[reg]; if (!accept) continue;
-    const trunk = reg === 'body';
-    const geo = sw.geometry, F = geo.userData.frames, S = sw.S, R = sw.R, rings = S + 1;
-    const need = new Float32Array(rings * R).fill(-1);
-    const sp = new Float32Array(rings);
-    for (let i = 0; i < rings; i++) {
-      const a = Math.max(0, i - 1), b = Math.min(S, i + 1);
-      sp[i] = Math.hypot(F[b * 14] - F[a * 14], F[b * 14 + 1] - F[a * 14 + 1], F[b * 14 + 2] - F[a * 14 + 2]) / Math.max(1, b - a);
-    }
-    for (const rg of accept) {
-      const P = pts[rg]; if (!P) continue;
-      for (let q = 0; q < P.length; q += 3) {
-        const x = P[q], y = P[q + 1], z = P[q + 2];
-        if (trunk ? y > 1.12 && Math.abs(x) > 0.155 + 0.02 * (1 - smooth(1.22, 1.32, y)) : reg[0] === 'l' && y > 0.8 && z < -0.065) continue;   // pec/lat insertions belong to the arm's skin, the buttock to the trunk's
-        let bi = -1, bd = Infinity;
-        for (let i = 0; i < rings; i++) { const o = i * 14, d = (x - F[o]) ** 2 + (y - F[o + 1]) ** 2 + (z - F[o + 2]) ** 2; if (d < bd) { bd = d; bi = i; } }
-        const o = bi * 14, dx = x - F[o], dy = y - F[o + 1], dz = z - F[o + 2];
-        if (Math.abs(dx * F[o + 9] + dy * F[o + 10] + dz * F[o + 11]) > sp[bi] * 0.75) continue;   // beyond the ends of this tube
-        const ex = (dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / F[o + 12], ey = (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / F[o + 13];
-        const e = Math.hypot(ex, ey); if (e > 2.0) continue;   // too far out: another part of the body
-        const j = ((Math.round(Math.atan2(ey, ex) / (Math.PI * 2) * R) % R) + R) % R, k = bi * R + j;
-        if (e > need[k]) need[k] = e;
-      }
-    }
-    // bridge empty bins around each ring, then empty rings along the tube
-    const ringHas = new Uint8Array(rings);
-    for (let i = 0; i < rings; i++) {
-      const row = i * R, filled = []; for (let j = 0; j < R; j++) if (need[row + j] >= 0) filled.push(j);
-      if (filled.length < R * 0.2) { for (let j = 0; j < R; j++) need[row + j] = -1; continue; }
-      ringHas[i] = 1;
-      for (let j = 0; j < R; j++) {
-        if (need[row + j] >= 0) continue;
-        let a = j, b = j, da = 0, db = 0;
-        do { a = (a - 1 + R) % R; da++; } while (need[row + a] < 0);
-        do { b = (b + 1) % R; db++; } while (need[row + b] < 0);
-        need[row + j] = (need[row + a] * db + need[row + b] * da) / (da + db);
-      }
-    }
-    if (!ringHas.some(Boolean)) continue;
-    for (let i = 0; i < rings; i++) {
-      if (ringHas[i]) continue;
-      let a = i, b = i; while (a >= 0 && !ringHas[a]) a--; while (b < rings && !ringHas[b]) b++;
-      for (let j = 0; j < R; j++) {
-        const va = a >= 0 ? need[a * R + j] : null, vb = b < rings ? need[b * R + j] : null;
-        need[i * R + j] = va == null ? vb : vb == null ? va : va + (vb - va) * (i - a) / (b - a);
-      }
-    }
-    // closing: dilate (so the envelope clears every peak), then blur; along the tube the kernel spans ~6 cm,
-    // around it ~2 bins, so the surface reads as one smooth layer instead of ring-by-ring ridges
-    const ri = Math.max(2, Math.round(0.03 / (sp[Math.floor(S / 2)] || 0.01))), rb = trunk ? ri * 2 : ri;   // the trunk blurs wider: ribs and rectus packs left bands
-    const filt = (src, rI, rJ, max) => {
-      const out = new Float32Array(src.length);
-      for (let i = 0; i < rings; i++) for (let j = 0; j < R; j++) {
-        let s = max ? -Infinity : 0, n = 0;
-        for (let di = -rI; di <= rI; di++) {
-          const ii = i + di; if (ii < 0 || ii > S) continue;
-          for (let dj = -rJ; dj <= rJ; dj++) { const v = src[ii * R + ((j + dj + R) % R)]; if (max) s = Math.max(s, v); else { s += v; n++; } }
-        }
-        out[i * R + j] = max ? s : s / n;
-      }
-      return out;
-    };
-    let w = filt(need, ri, trunk ? 0 : 1, true);
-    w = filt(filt(w, rb, 1, false), rb, 1, false);
-    // fade back to the drawn taper where tubes join (trunk ends, limb roots) and past wrapEnd (arc length): the designed parts stay as drawn
-    for (let i = 0, d = 0; i <= S; i++) {
-      if (i) d += Math.hypot(F[i * 14] - F[i * 14 - 14], F[i * 14 + 1] - F[i * 14 - 13], F[i * 14 + 2] - F[i * 14 - 12]);
-      const t = i / S, f = (trunk ? smooth(0.2, 0.34, t) * smooth(0.0, 0.14, 1 - t) : reg[0] === 'l' ? smooth(0.06, 0.24, t) : smooth(0.0, 0.12, t)) * (sw.wrapEnd ? 1 - smooth(sw.wrapEnd - 0.03, sw.wrapEnd, d) : 1);
-      for (let j = 0; j < R; j++) { const k = i * R + j; w[k] = Math.min(1 + (w[k] - 1) * f, 1.8); }
-    }
-    geo.userData.wrap = w;
-    geo.userData.fatK = reg === 'body' ? FATK.body : sw.S <= 30 ? FATK.foot : reg.startsWith('ul') ? FATK.ul : FATK.ll;
-    sw.update(true);
+  K.frames.forEach((f, b) => { const e = m.multiplyMatrices(f.matrixWorld, K.undo[b]).elements; for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) M[b * 12 + c * 3 + r] = e[c * 4 + r]; });
+  const op = K.pos.array, on = K.nor.array, B = K.bone, W = K.weight, T = new Float32Array(12);
+  for (let i = 0; i < n; i++) {
+    T.fill(0);
+    for (let k = i * 4; k < i * 4 + 4; k++) { const w = W[k] / 255; if (w) for (let c = 0, a = B[k] * 12; c < 12; c++) T[c] += M[a + c] * w; }
+    const j = i * 3, x = p[j], y = p[j + 1], z = p[j + 2], u = q[j], v = q[j + 1], s = q[j + 2];
+    for (let r = 0; r < 3; r++) { op[j + r] = T[r] * x + T[3 + r] * y + T[6 + r] * z + T[9 + r]; on[j + r] = T[r] * u + T[3 + r] * v + T[6 + r] * s; }
   }
-  BLEND.ready = true; blendSkin();
+  K.pos.needsUpdate = K.nor.needsUpdate = true; K.box.setFromArray(op); K.box.getBoundingSphere(K.ball);
 }

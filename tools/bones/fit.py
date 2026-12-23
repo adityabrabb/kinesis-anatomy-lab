@@ -66,7 +66,7 @@ for k in src:
     elif k in hand or k in foot:
         A, t = U_hand if k in hand else U_foot; Z = X @ A.T + t; e = (np.sqrt((nearest(Z, Y)[1] ** 2).mean()) + np.sqrt((nearest(Y, Z)[1] ** 2).mean())) / 2
     else:
-        R0 = R_hand if k in hand or k.startswith('ph') else R_foot if k in foot or k.startswith('toe') else np.eye(3)
+        R0 = R_hand if k in hand or k == 'radius.R' or k.startswith('ph') else R_foot if k in foot or k.startswith('toe') else np.eye(3)
         ax, el = axis(X @ R0.T); ay, _ = axis(Y); ay = ay * np.sign(ax @ ay)
         if el > 4 and ax @ ay > .6: R0 = swing(ax, ay) @ R0
         r = np.sqrt(((Y - Y.mean(0)) ** 2).sum(1).mean() / ((X - X.mean(0)) ** 2).sum(1).mean()); A0 = R0 * r; t0 = Y.mean(0) - A0 @ X.mean(0)

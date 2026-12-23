@@ -65,7 +65,7 @@ function applyPose() {
   body.updateMatrixWorld(true);
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
-function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; blendSkin(); }
+function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; SKIN_MESH.dirty = true; }
 function dofAxisWorld(pv, k) {
   const q = pv.parent.getWorldQuaternion(new THREE.Quaternion()).multiply(pv.userData.base);
   for (const d of pv.userData.dofQ) { if (d.k === k) return V(d.axis[0], d.axis[1], d.axis[2]).normalize().applyQuaternion(q); q.multiply(d.q); }
@@ -435,7 +435,7 @@ function regionBox(region) {
   for (const st of STRUCT.values()) { if (st.kind === 'skin') continue; for (const m of st.meshes) if (!m.userData.inner && regionMatch(m, st, region)) b.union(meshBox(m, _box2)); }
   return b;
 }
-function bodyBox() { const b = new THREE.Box3(); for (const m of SKIN_ST.meshes) b.union(meshBox(m, _box2)); return b; }
+function bodyBox() { poseSkin(true); const b = new THREE.Box3(); for (const m of SKIN_ST.meshes) b.union(meshBox(m, _box2)); return b; }
 function computeAdj(st) {
   const set = new Set(), b = structBox(st).expandByScalar(0.01);
   for (const o of STRUCT.values()) {
@@ -1408,7 +1408,7 @@ function frame(now) {
   keyLight.target.position.copy(controls.target);
   const sel = STRUCT.get(NAV.sel);
   if (sel && NAV.level >= 2) { const b = structBox(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); LBL.sel.element.textContent = structName(sel); LBL.sel.visible = true; } else LBL.sel.visible = false;
-  animateMaterials(dt, now);
+  animateMaterials(dt, now); poseSkin();
   const { w, h } = vpSize();
   renderer.setScissorTest(false);
   renderScene(w, h);
@@ -1462,10 +1462,9 @@ function boot() {
   resetPose(); applyPose(); updateSoft(true);
   calibrateLopt(); updateSoft(true);
   for (const sw of SWEEPS) sw.restLength = sw.currentLength();
-  wrapSkin();
   window.__kinesis = {   // test and console handle
     API, NAV, MECH, POSE, STRUCT, select, startSection, focusRegion, back, pickAt, startLesson, mr: () => MR,
-    renderer, aoPass, scene, camera,
+    renderer, aoPass, scene, camera, skin: SKIN_MESH, skinBones: SKIN_HEAD.bones,
     project(id, t = 0.5) {   // screen point of a structure (sweep midpoint or mesh centre)
       const st = STRUCT.get(id), sw = st.sweeps[0]; let p;
       if (sw) { sw.readAnchors(); p = curveThrough(sw._pts).getPointAt(t); } else p = structBox(st).getCenter(V());
