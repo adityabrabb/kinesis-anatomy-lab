@@ -1731,7 +1731,7 @@ const JOINTS = {
       { k: 'lat', pos: 'Right lateral flexion', neg: 'Left lateral flexion', plane: 'Frontal', axis: () => [0, 0, 1], min: -35, max: 35, def: 0, norm: 'Lateral flexion 0–35° each way' },
       { k: 'rot', pos: 'Rotation to the right', neg: 'Rotation to the left', plane: 'Transverse', axis: () => [0, -1, 0], min: -45, max: 45, def: 0, norm: 'Rotation 0–45° each way' },
     ],
-    loads: ['HAT', 'extBox'], ext: { label: 'Box held in both hands', max: 25, def: 0 }, effort: { flex: 'erector', lat: 'extOblique', rot: 'extOblique' }, bilateral: true },
+    loads: ['HAT', 'extBox'], ext: { label: 'Box held in both hands', max: 25, def: 0 }, effort: { flex: 'erector', lat: 'auto', rot: 'extOblique' }, bilateral: true },
 };
 const JOINT_ORDER = ['shoulder', 'elbow', 'forearm', 'wrist', 'hip', 'knee', 'ankle', 'neck', 'trunk'];
 
@@ -1742,7 +1742,7 @@ const LESSONS = [
     { t: 'Anatomical position', b: '<p>Every description starts from one pose: standing upright, facing you, arms at the sides, <span class="term" data-term="Anatomical position">palms forward</span>.</p><p>Left and right are always the patient\'s. Facing the model, its right arm is on <b>your</b> left.</p>',
       run: () => { API.reset(); API.planes(false); } },
     { t: 'Three planes, three kinds of movement', b: '<p>The <span class="term" data-term="Sagittal plane">sagittal plane</span> splits left from right: flexion and extension. The <span class="term" data-term="Frontal plane">frontal plane</span> splits front from back: abduction and adduction. The <span class="term" data-term="Transverse plane">transverse plane</span> splits top from bottom: rotation.</p>',
-      run: () => { API.reset(); API.planes(true); API.view([0.9, 0.35, 1], 1.0); } },
+      run: () => { API.reset(); API.planes(true); API.view([0.9, 0.35, 1], 5, [0, 0.93, 0]); } },
     { t: 'Drill down in three clicks', b: '<p><b>Click a region</b> to zoom in (level 1). <b>Click a structure</b> to isolate it, with its neighbours ghosted (level 2). <b>Click it again</b> to cut a cross-section and see inside (level 3). Esc or Back goes up a level.</p><p>Try it now: the right upper limb is open.</p>',
       run: () => { API.planes(false); API.focusRegion('ulR'); } },
   ] },
@@ -1759,19 +1759,19 @@ const LESSONS = [
   ] },
   { id: 'triceps1', title: 'Triceps: a Class 1 lever', blurb: 'Same joint, different muscle, different lever.', steps: [
     { t: 'Arm overhead', b: '<p>With the arm raised, gravity now <b>bends</b> the elbow, so the extensor must hold it. Triceps pulls on the olecranon, which sits <b>behind</b> the joint axis.</p><p>Effort – fulcrum – load: a <span class="term" data-term="Class 1 lever">Class 1 lever</span>, like a see-saw.</p>',
-      run: () => { API.select('triceps.R', { frame: false }); API.pose('R', 'shoulder', { flex: 170, abd: 8 }); API.pose('R', 'elbow', { flex: 100 }); API.joint('elbow', 'R', { dof: 'flex', effort: 'triceps', load: 5 }); API.view([-1, 0.3, 0.35], 0.95, [-0.2, 1.5, 0]); },
+      run: () => { API.select('triceps.R', { frame: false }); API.pose('R', 'shoulder', { flex: 170, abd: 8 }); API.pose('R', 'elbow', { flex: 100 }); API.joint('elbow', 'R', { dof: 'flex', effort: 'triceps', load: 5 }); API.view([-1, 0.3, 0.35], 1.9, [-0.2, 1.65, 0.15]); },
       live: () => API.liveLine() },
     { t: 'Antagonists take turns', b: '<p>Look at the moment-arm table in the drawer\'s Mechanics tab: biceps, brachialis and brachioradialis now point the wrong way, so they are relaxed. The flexors and the extensor are <span class="term" data-term="Antagonist">antagonists</span>.</p>',
       run: () => { API.tab('mech'); }, live: () => API.liveLine() },
   ] },
   { id: 'tiptoe', title: 'Standing on tiptoe: a Class 2 lever', blurb: 'The heel raise, and why the Achilles force is still huge.', steps: [
     { t: 'Wheelbarrow foot', b: '<p>In a standing heel raise the ball of the foot is the <b>fulcrum</b>, body weight comes down through the ankle (<b>load</b>) and the Achilles tendon lifts the heel (<b>effort</b>). The load is between: a <span class="term" data-term="Class 2 lever">Class 2 lever</span>.</p>',
-      run: () => { API.select('gastrocnemius.R', { frame: false }); API.joint('ankle', 'R', { scenario: 'heel', dof: 'df', effort: 'gastrocnemius' }); API.pose('R', 'ankle', { df: -20 }); API.pose('R', 'knee', { flex: 0 }); API.view([-1, 0.1, 0.25], 0.55, [-0.08, 0.15, 0.02]); },
+      run: () => { API.select('gastrocnemius.R', { frame: false }); API.joint('ankle', 'R', { scenario: 'heel', dof: 'df', effort: 'gastrocnemius' }); API.pose('R', 'ankle', { df: -20 }); API.pose('R', 'knee', { flex: 0 }); API.view([-1, 0.1, 0.25], 1.3, [-0.1, 0.16, 0.05]); },
       live: () => API.liveLine() },
-    { t: 'The catch', b: '<p>About the ankle itself the Achilles moment arm (≈5 cm) is shorter than the forefoot (≈14 cm), so the tendon pulls about <b>2–3× body weight</b>. The famous Class 2 "force advantage" only appears if you take moments about the ball of the foot and forget the joint reaction force.</p>',
+    { t: 'The catch', b: '<p>About the ankle itself the Achilles moment arm (≈5 cm) is shorter than the forefoot (≈11 cm), so the tendon pulls about <b>2–3× body weight</b>. The famous Class 2 "force advantage" only appears if you take moments about the ball of the foot and forget the joint reaction force.</p>',
       run: () => { API.tab('mech'); }, live: () => API.liveFormula() },
     { t: 'Bend the knee', b: '<p>Gastrocnemius crosses the knee too. Bend the knee and it goes slack: its force–length curve drops (<span class="term" data-term="Active insufficiency">active insufficiency</span>) and soleus has to do the work.</p>',
-      run: () => { API.pose('R', 'knee', { flex: 70 }, 1.2); API.tab('mech'); }, live: () => API.liveFL('gastrocnemius.R') },
+      run: () => { API.pose('R', 'hip', { flex: 70 }, 1.2); API.pose('R', 'knee', { flex: 70 }, 1.2); API.view([-1, 0.1, 0.25], 2.2, [-0.1, 0.5, 0.25]); API.tab('mech'); }, live: () => API.liveFL('gastrocnemius.R') },
   ] },
   { id: 'neck', title: 'Nodding and "text neck"', blurb: 'The head balances on a Class 1 lever.', steps: [
     { t: 'A head on a see-saw', b: '<p>The head (about 7% of body mass) balances on the atlanto-occipital joint. Its centre of mass is slightly in front, so the neck extensors at the back are always a little on. Effort – fulcrum – load: Class 1.</p>',
@@ -1807,7 +1807,7 @@ const LESSONS = [
   { id: 'xsec', title: 'Cross-section of the thigh', blurb: 'Three compartments, three nerves, and the bone\'s inside.', steps: [
     { t: 'Slice through mid-thigh', b: '<p>This transverse cut is a classic exam slide. <b>Anterior</b>: quadriceps with the femoral nerve. <b>Medial</b>: adductors with the obturator nerve. <b>Posterior</b>: hamstrings with the sciatic nerve.</p><p>Yellow around everything is subcutaneous fat.</p>',
       run: () => { API.layers({ skin: 1, bone: true, muscle: true, nerve: true, artery: true, vein: true }); API.select('femur.R', { frame: false }); API.section({ orient: 'axial', offset: 0.05 }); } },
-    { t: 'Move the slice', b: '<p>Drag the <b>Slice</b> slider in the section card. Near the hip, gluteus maximus wraps the back; near the knee, the muscles thin to tendons and the popliteal vessels appear behind the femur.</p>',
+    { t: 'Move the slice', b: '<p>Drag the <b>Slice position</b> slider in the section card. Near the hip, gluteus maximus wraps the back; near the knee, the muscles thin to tendons and the popliteal vessels appear behind the femur.</p>',
       run: () => { API.section({ orient: 'axial', offset: -0.25 }); } },
     { t: 'Inside the bone', b: '<p>The femur shows a ring of compact bone around the yellow marrow of the medullary cavity. Cut near either end and you meet spongy (trabecular) bone filled with red marrow.</p>',
       run: () => { API.section({ orient: 'axial', offset: 0.42 }); API.tab('micro'); } },

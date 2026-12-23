@@ -96,8 +96,10 @@ function forceLength(sw) {
   const SL = 2.72 * lam;
   return { lam, SL, f: flCurve(SL), L, Lopt };
 }
-function muscleArm(st, pv, C, ax, actsOn) {
-  let mSum = 0, best = null;
+// Signed moment arm of a muscle about one axis. The parts of a fan-shaped muscle can pull opposite ways (front and back deltoid),
+// so only the parts that produce the needed torque count; their share of the muscle scales its force. need = 0 takes the stronger side.
+function muscleArm(st, pv, C, ax, k, actsOn, need = 0) {
+  const parts = [];
   for (const sw of st.sweeps) {
     const an = sw.anchors; let di = -1, pi = -1;
     for (let i = 0; i < an.length - 1; i++) {
@@ -107,11 +109,36 @@ function muscleArm(st, pv, C, ax, actsOn) {
     if (di < 0) continue;
     const ai = actsOn === 'proximal' ? pi : di, oi = actsOn === 'proximal' ? di : pi;
     const P = wpos(an[ai]), Q = wpos(an[oi]), u = Q.clone().sub(P).normalize();
-    const m = P.clone().sub(C).cross(u).dot(ax), share = sw.slip?.share ?? 1;
-    mSum += share * m;
-    if (!best || share * Math.abs(m) > best.w) best = { w: share * Math.abs(m), P, u, sw, mSlip: m, ins: wpos(an[actsOn === 'proximal' ? 0 : an.length - 1]) };
+    let m = P.clone().sub(C).cross(u).dot(ax);
+    const share = sw.slip?.share ?? 1, ref = actsOn === 'distal' ? sw.wrapRef?.get(`${pv.uuid}|${k}`) : 0;
+    // The path is a straight line, but a real tendon wraps over the joint: it never swings behind the axis in deep flexion.
+    if (ref) m = Math.sign(ref) * Math.max(m * Math.sign(ref), Math.abs(ref));
+    parts.push({ w: share * Math.abs(m), share, P, u, sw, m, ins: wpos(an[actsOn === 'proximal' ? 0 : an.length - 1]) });
   }
-  return best ? { m: mSum, ...best } : null;
+  if (!parts.length) return null;
+  const pull = s => parts.reduce((a, p) => a + (p.m * s > 0 ? p.w : 0), 0);
+  const sgn = need && pull(Math.sign(need)) > 2e-4 ? Math.sign(need) : pull(1) >= pull(-1) ? 1 : -1;
+  const used = parts.filter(p => p.m * sgn > 0); if (!used.length) return null;
+  const share = used.reduce((a, p) => a + p.share, 0), all = parts.reduce((a, p) => a + p.share, 0);
+  const best = used.reduce((a, p) => p.w > a.w ? p : a);
+  const f = used.reduce((a, p) => a + p.share * forceLength(p.sw).f, 0) / share;
+  return { ...best, m: sgn * pull(sgn) / share, part: share / all, f };
+}
+// Smallest arm each muscle part keeps, as a fraction (min) of its arm in a pose (at) where the straight path is a fair picture.
+// Hinges: half of the mid-range arm. Deltoid: it lies over the round humeral head, so its arm hardly shrinks from the resting one.
+const WRAPS = [{ jk: 'elbow', k: 'flex', at: 75, min: 0.5 }, { jk: 'knee', k: 'flex', at: 67, min: 0.5 }, { jk: 'shoulder', k: 'flex', at: 0, min: 0.9, only: 'deltoid' }];
+function calibrateWrap() {
+  for (const { jk, k, at, min, only } of WRAPS) for (const side of ['R', 'L']) {
+    const d = JOINTS[jk].dofs.find(x => x.k === k), keep = POSE[side][jk][d.k];
+    POSE[side][jk][d.k] = at; applyPose();
+    const pv = frameOf(JOINTS[jk].pivot, side), C = wpos(pv), ax = dofAxisWorld(pv, d.k);
+    for (const st of STRUCT.values()) if (st.kind === 'muscle' && st.side === side && (!only || st.base === only)) for (const sw of st.sweeps) {
+      const arm = muscleArm({ sweeps: [sw] }, pv, C, ax, d.k, 'distal');
+      if (arm) (sw.wrapRef ??= new Map()).set(`${pv.uuid}|${k}`, arm.m * min);
+    }
+    POSE[side][jk][d.k] = keep;
+  }
+  applyPose();
 }
 function mechPivot(J, side, dof) { return frameOf(dof.pivot || J.pivot, side); }
 function computeMech() {
@@ -155,16 +182,16 @@ function computeMech() {
     return { kind, label, F, P, tau: t, r: rp.length(), Fp: Fp.length(), th, n: ls.length, mass: m };
   }).filter(Boolean);
   // muscles crossing the joint
-  const actsOn = closed?.actsOn || 'distal', rows = [];
+  const actsOn = closed?.actsOn || 'distal', rows = [], need = -tau;
   for (const st of STRUCT.values()) {
     if (st.kind !== 'muscle' || !st.info.fmax) continue;
     if (!central && st.side !== side) continue;
-    const arm = muscleArm(st, pv, C, ax, actsOn);
+    const arm = muscleArm(st, pv, C, ax, dof.k, actsOn, Math.abs(need) > 0.02 ? need : 0);
     if (!arm || Math.abs(arm.m) < 2e-4) continue;
-    rows.push({ st, ...arm, fmax: st.info.fmax, fl: forceLength(arm.sw), cosP: Math.cos((st.info.pennation?.deg || 0) * DEG) });
+    rows.push({ st, ...arm, fmax: st.info.fmax * arm.part, fl: { ...forceLength(arm.sw), f: arm.f }, cosP: Math.cos((st.info.pennation?.deg || 0) * DEG) });
   }
-  const need = -tau, feas = r => Math.abs(need) > 0.02 && Math.sign(r.m) === Math.sign(need);
-  let effBase = closed ? closed.effort : MECH.effort;
+  const feas = r => Math.abs(need) > 0.02 && Math.sign(r.m) === Math.sign(need);
+  let effBase = MECH.effort || closed?.effort;
   if (!effBase || effBase === 'auto' || !rows.some(r => r.st.base === effBase)) {
     const pick = rows.filter(feas).sort((a, b) => b.fmax * Math.abs(b.m) - a.fmax * Math.abs(a.m))[0] || rows.sort((a, b) => b.fmax * Math.abs(b.m) - a.fmax * Math.abs(a.m))[0];
     effBase = pick ? pick.st.base : null; R.auto = true;
@@ -192,14 +219,17 @@ function computeMech() {
   // lever class, from the positions of fulcrum, effort and load projected into the plane of motion
   const fulc = closed?.fulcrum === 'mtHeads' ? wpos(COM[side].mtHeads) : C.clone();
   const loadPt = closed?.fulcrum === 'mtHeads' ? C.clone() : R.loadPt;
-  if (pr && loadPt) {
+  if (pr && J.central && !ok) R.noLever = `${pr.st.info.name} is relaxed in this pose, so it has no lever to draw.`;
+  else if (pr && loadPt) {
     // lever arms measured at right angles to the load (horizontal for gravity), as in the textbook picture;
     // when the load hangs in line with the joint, fall back to positions along the bone
     const effPt = J.central ? pr.P : pr.ins;
     const loadDir = closed?.fulcrum === 'mtHeads' || Fsum.lengthSq() < 1e-9 ? V(0, -1, 0) : Fsum.clone().normalize();
     let b = ax.clone().cross(loadDir), l = 0, e = 0, along = false;
     if (b.lengthSq() > 1e-6) { b.normalize(); l = loadPt.clone().sub(fulc).dot(b); if (l < 0) { b.negate(); l = -l; } e = effPt.clone().sub(fulc).dot(b); }
-    if (l < 0.01) {
+    if (J.central && ok) {   // head and trunk: gravity and the muscle both pull down, so to balance they sit on opposite sides
+      l = Math.abs(tau) / Math.max(Fsum.length(), 1e-6); e = -Math.abs(R.mEff) / (bilateral ? effRows.length : 1);
+    } else if (l < 0.01 || (!closed && !J.central && MECH.joint !== 'ankle')) {   // limbs: positions along the bone, the same in every pose
       const proj = p => p.clone().sub(ax.clone().multiplyScalar(p.clone().sub(fulc).dot(ax)));
       b = proj(loadPt).sub(fulc); l = b.length(); if (l < 1e-4) b = proj(effPt).sub(fulc); b.normalize();
       e = proj(effPt).sub(fulc).dot(b); along = true;
@@ -233,6 +263,7 @@ function calibrateLopt() {
   }
   for (const k of Object.keys(saved)) for (const j of Object.keys(saved[k])) Object.assign(POSE[k][j], saved[k][j]);
   applyPose();
+  calibrateWrap();
 }
 
 // ─── 3.3 Overlays: force vectors, moment arms, ROM protractor, planes ─────
@@ -619,7 +650,7 @@ function onClick(ev) {
   else if (NAV.level === 2) { if (hit.st.id === NAV.sel) startSection(); else select(hit.st.id); }
   else select(hit.st.id, { keepSection: true });
 }
-canvas.addEventListener('pointerdown', e => { downEvt = { x: e.clientX, y: e.clientY, t: performance.now() }; });
+canvas.addEventListener('pointerdown', e => { downEvt = e.button !== 0 ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', e => {
   if (!downEvt) return;
   if (Math.hypot(e.clientX - downEvt.x, e.clientY - downEvt.y) < 6 && performance.now() - downEvt.t < 600) onClick(e);
@@ -629,7 +660,7 @@ canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') hov
 canvas.addEventListener('pointerleave', () => { hoverEvt = null; setHover(null); });
 canvas.addEventListener('dblclick', e => { if (!pickAt(e.clientX, e.clientY)) back(); });
 window.addEventListener('keydown', e => {
-  if (e.target.matches('input, select, textarea')) return;
+  if (e.target.matches('input:not([type=range]), select, textarea')) return;
   if (e.key === 'Escape') { if (NAV.level === 0) goBody(); else back(); }
 });
 
@@ -732,16 +763,25 @@ document.addEventListener('focusout', () => { termTip.hidden = true; });
 // rail + panels
 const app = $('#app');
 let TOOL = 'layers';
+// The rail always shows what is open, whoever opened or closed it.
+function syncRail() {
+  document.querySelectorAll('.rail-btn[data-tool]').forEach(b => {
+    const t = b.dataset.tool;
+    b.setAttribute('aria-pressed', t.startsWith('info') ? app.classList.contains('drawer-open') : t === TOOL && !app.classList.contains('panel-closed'));
+  });
+}
+new MutationObserver(syncRail).observe(app, { attributes: true, attributeFilter: ['class'] });
+const closePanelOnPhone = () => { if (innerWidth <= 760) app.classList.add('panel-closed'); };
 document.querySelectorAll('.rail-btn[data-tool]').forEach(b => b.addEventListener('click', () => {
   const t = b.dataset.tool;
-  if (t === 'info' || t === 'info2') { app.classList.toggle('drawer-open'); b.setAttribute('aria-pressed', app.classList.contains('drawer-open')); if (innerWidth <= 760) app.classList.add('panel-closed'); return; }
+  if (t === 'info' || t === 'info2') { app.classList.toggle('drawer-open'); closePanelOnPhone(); return; }
   if (TOOL === t && !app.classList.contains('panel-closed')) app.classList.add('panel-closed');
   else { TOOL = t; app.classList.remove('panel-closed'); if (innerWidth <= 760) app.classList.remove('drawer-open'); }
-  document.querySelectorAll('.rail-btn[data-tool]').forEach(x => { if (x.dataset.tool !== 'info' && x.dataset.tool !== 'info2') x.setAttribute('aria-pressed', x.dataset.tool === TOOL && !app.classList.contains('panel-closed')); });
+  syncRail();
   for (const k of ['layers', 'atlas', 'lessons', 'glossary']) $('#tool-' + k).hidden = k !== TOOL;
   setTimeout(resize, 30);
 }));
-document.querySelector('.rail-btn[data-act="home"]').addEventListener('click', () => API.reset());
+document.querySelector('.rail-btn[data-act="home"]').addEventListener('click', resetAll);
 if (innerWidth <= 760) { app.classList.add('panel-closed'); document.querySelector('.rail-btn[data-tool="layers"]').setAttribute('aria-pressed', 'false'); }
 
 function renderLayers() {
@@ -775,7 +815,7 @@ function renderLayers() {
   <section class="sec"><h2>How to explore</h2>
     <ol class="steps">
       <li><b>Click a region</b> to zoom in. Other regions fade.</li>
-      <li><b>Click a structure</b> to isolate it. Neighbours turn to wireframe.</li>
+      <li><b>Click a structure</b> to isolate it. Neighbours fade to ghosts.</li>
       <li><b>Click it again</b> to cut a cross-section and see inside.</li>
       <li>Use the <b>Joint lab</b> to move a joint and read the torque.</li>
     </ol>
@@ -790,21 +830,35 @@ function renderLayers() {
     const k = b.dataset.opt; OPTS[k] = !OPTS[k]; b.setAttribute('aria-checked', OPTS[k]); applyVisibility(); MECH_DIRTY = true;
   }));
   const so = $('#skinOp');
-  so.addEventListener('input', () => { SKIN_OPACITY = +so.value; $('#skinOpV').textContent = fmt(SKIN_OPACITY * 100) + '%'; if (!LAYER_ON.skin) { LAYER_ON.skin = true; renderLayers(); } applyVisibility(); });
+  so.addEventListener('input', () => { SKIN_OPACITY = +so.value; $('#skinOpV').textContent = fmt(SKIN_OPACITY * 100) + '%'; 
+    if (!LAYER_ON.skin) {   // turn the layer on without rebuilding the panel, which would drop the drag
+      LAYER_ON.skin = true; if (SAVED_LAYERS.v) SAVED_LAYERS.v.skin = true;
+      el.querySelector('.layer[data-layer="skin"]').setAttribute('aria-pressed', 'true');
+    }
+    applyVisibility();
+  });
+}
+// Everyday names people type, matched to the structure's own name.
+const COMMON_NAMES = [['clavicle', 'collarbone collar bone'], ['patella', 'kneecap knee cap'], ['tibia', 'shin bone shinbone'], ['scapula', 'shoulder blade'], ['femur', 'thigh bone thighbone'],
+  ['mandible', 'jaw bone jawbone'], ['coccyx', 'tailbone tail bone'], ['sternum', 'breastbone breast bone'], ['calcaneus', 'heel bone'], ['ulnar nerve', 'funny bone'], ['gastrocnemius', 'calf'], ['rectus abdominis', 'abs six pack']];
+function searchText(st) {
+  const name = structName(st).toLowerCase(), common = COMMON_NAMES.filter(([n]) => name.includes(n)).map(c => c[1]);
+  return [name, st.side === 'C' ? '' : sideName(st.side), ...common, st.info?.latin, st.info?.landmarks, st.info?.pulse, st.info?.innervation, st.info?.group].join(' ').toLowerCase();
 }
 function renderAtlas() {
   const el = $('#tool-atlas');
   const regionCounts = {}; for (const st of STRUCT.values()) regionCounts[st.region] = (regionCounts[st.region] || 0) + 1;
   el.innerHTML = `<section class="sec"><h2>Find a structure</h2><input class="search" id="q" type="search" placeholder="Biceps, femur, sciatic, radial pulse…" autocomplete="off" aria-label="Search structures"><div class="list" id="qres" style="margin-top:8px"></div></section>
   <section class="sec"><h2>Regions</h2><div class="list">${Object.entries(REGIONS).map(([k, r]) => `<button data-region="${k}"><span class="dot" style="background:#bdbdc0"></span><span class="nm">${r.name}</span><span class="meta">${regionCounts[k] || 0}</span></button>`).join('')}</div></section>`;
-  el.querySelectorAll('[data-region]').forEach(b => b.addEventListener('click', () => focusRegion(b.dataset.region)));
+  el.querySelectorAll('[data-region]').forEach(b => b.addEventListener('click', () => { focusRegion(b.dataset.region); closePanelOnPhone(); }));
   const q = $('#q'), res = $('#qres');
   const run = () => {
     const s = q.value.trim().toLowerCase();
     if (s.length < 2) { res.innerHTML = '<p class="small-note">Type two or more letters. Search covers names, Latin names, nerves, pulses and landmarks.</p>'; return; }
-    const hits = [...STRUCT.values()].filter(st => [structName(st), st.info?.latin, st.info?.landmarks, st.info?.pulse, st.info?.innervation, st.info?.group].join(' ').toLowerCase().includes(s)).slice(0, 40);
+    const words = s.split(/\s+/), inName = st => words.some(w => (structName(st) + ' ' + COMMON_NAMES.filter(([n]) => structName(st).toLowerCase().includes(n)).map(c => c[1])).toLowerCase().includes(w));
+    const hits = [...STRUCT.values()].filter(st => { const t = searchText(st); return words.every(w => t.includes(w)); }).sort((a, b) => inName(b) - inName(a)).slice(0, 40);
     res.innerHTML = hits.length ? hits.map(st => `<button data-sid="${st.id}"><span class="dot" style="background:${LAYER_HEX[st.layer]}"></span><span class="nm">${esc(structName(st))}</span><span class="meta">${kindOf(st)}</span></button>`).join('') : `<p class="small-note">Nothing matches "${esc(q.value)}". Try a bone, muscle or nerve name.</p>`;
-    res.querySelectorAll('[data-sid]').forEach(b => b.addEventListener('click', () => select(b.dataset.sid)));
+    res.querySelectorAll('[data-sid]').forEach(b => b.addEventListener('click', () => { select(b.dataset.sid); closePanelOnPhone(); }));
   };
   q.addEventListener('input', run); run();
 }
@@ -816,7 +870,7 @@ function renderLessons() {
 function renderGlossary() {
   const el = $('#tool-glossary');
   el.innerHTML = `<section class="sec"><h2>Glossary</h2><input class="search" id="gq" type="search" placeholder="Filter terms" aria-label="Filter glossary"><dl class="gloss" id="glossList" style="margin-top:12px"></dl></section>`;
-  const draw = () => { const s = $('#gq').value.toLowerCase(); $('#glossList').innerHTML = Object.entries(GLOSSARY).filter(([k, v]) => (k + v).toLowerCase().includes(s)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join(''); };
+  const draw = () => { const s = $('#gq').value.trim().toLowerCase(); $('#glossList').innerHTML = Object.entries(GLOSSARY).filter(([k, v]) => (k + v).toLowerCase().includes(s)).map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('') || `<p class="small-note">No term matches "${esc($('#gq').value)}".</p>`; };
   $('#gq').addEventListener('input', draw); draw();
 }
 
@@ -835,7 +889,7 @@ function renderTopbar() {
   const names = ['Body', 'Region', 'Structure', 'Section'];
   $('#levelChip').innerHTML = `Level <span class="num">${NAV.level}</span><span class="lv-name"> of 3 · ${names[NAV.level]}</span>`;
   $('#backBtn').disabled = NAV.level === 0;
-  $('#hint').textContent = ['Click a region of the body to zoom in.', 'Click any structure to isolate it.', 'Click the highlighted structure again to cut a cross-section.', 'Drag the slice, or click another structure in the cut.'][NAV.level];
+  $('#hint').textContent = ['Click a region of the body to zoom in.', 'Click any structure to isolate it.', 'Click the highlighted structure again to cut a cross-section.', 'Move the slice with the slider, or click another structure in the cut.'][NAV.level];
 }
 $('#backBtn').addEventListener('click', back);
 
@@ -847,8 +901,8 @@ function renderSectionCard() {
   const S = NAV.section;
   el.innerHTML = `<div class="row"><h3>Cross-section</h3><button class="btn" id="secExit">Close section</button></div>
     <div class="seg" role="group" aria-label="Cut orientation">${[['perp', 'Across the structure'], ['axial', 'Transverse'], ['sagittal', 'Sagittal'], ['coronal', 'Frontal']].map(([k, t]) => `<button data-orient="${k}" aria-pressed="${S.orient === k}">${t}</button>`).join('')}</div>
-    <div class="slider-row"><input type="range" id="secOff" min="-1" max="1" step="0.01" value="${S.offset}" aria-label="Slice position"><span class="num" id="secOffV">${sgn(S.offset * 100, 0)}%</span></div>
-    <p class="small-note" style="margin-top:4px">Slice through ${esc(structName(STRUCT.get(NAV.sel)))}. ${NAV.sliceList.length} structures cut. Cut faces show tissue: fascicles in muscle, compact bone, marrow, fat.</p>`;
+    <div class="slider-row"><label class="small-note" for="secOff">Slice position</label><input type="range" id="secOff" min="-1" max="1" step="0.01" value="${S.offset}" aria-label="Slice position"><span class="num" id="secOffV">${sgn(S.offset * 100, 0)}%</span></div>
+    <p class="small-note" style="margin-top:4px">Slice through ${esc(structName(STRUCT.get(NAV.sel)))}. <span id="secCount">${NAV.sliceList.length}</span> structures cut. Cut faces show tissue: fascicles in muscle, compact bone, marrow, fat.</p>`;
   $('#secExit').addEventListener('click', back);
   el.querySelectorAll('[data-orient]').forEach(b => b.addEventListener('click', () => { S.orient = b.dataset.orient; S.sign = 0; updateSectionPlane(true); applyVisibility(); renderSectionCard(); renderDrawer(); }));
   const off = $('#secOff');
@@ -941,7 +995,7 @@ function mechTab(st) {
         if (d.axis === 'grip') continue;
         const pv = frameOf(d.pivot || J.pivot, side), ax = dofAxisWorld(pv, d.k); if (!ax) continue;
         if (d.axis === 'pron') ax.multiplyScalar(-(side === 'R' ? -1 : 1));
-        const arm = muscleArm(st, pv, wpos(pv), ax, 'distal'); if (!arm || Math.abs(arm.m) < 2e-4) continue;
+        const arm = muscleArm(st, pv, wpos(pv), ax, d.k, 'distal'); if (!arm || Math.abs(arm.m) < 2e-4) continue;
         rows.push({ J, jk, d, m: arm.m });
       }
     }
@@ -1076,7 +1130,7 @@ function renderDrawer() {
       <div class="tabs" role="tablist">${[['anat', 'Anatomy'], ['mech', 'Mechanics'], ['micro', 'Micro-anatomy']].map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${DRAWER_TAB === k}">${t}</button>`).join('')}</div>
       <div class="d-body" id="dBody">${DRAWER_TAB === 'anat' ? anatomyTab(st) : DRAWER_TAB === 'mech' ? mechTab(st) : microTab(st)}</div>`;
     $('#dSec').addEventListener('click', () => { if (NAV.level === 3) back(); else startSection(); });
-    el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { DRAWER_TAB = b.dataset.tab; renderDrawer(); }));
+    el.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => { DRAWER_TAB = b.dataset.tab; renderDrawer(); el.querySelector(`[data-tab="${DRAWER_TAB}"]`)?.focus({ preventScroll: true }); }));
   }
   el.querySelectorAll('[data-sid]').forEach(b => b.addEventListener('click', () => select(b.dataset.sid, { keepSection: true })));
   el.querySelectorAll('[data-goto]').forEach(b => b.addEventListener('click', () => select(b.dataset.goto)));
@@ -1122,26 +1176,27 @@ function renderHUD() {
         <div class="norm">${esc(d.norm)}</div></div>`;
     }).join('')}
     ${MECH.joint === 'shoulder' ? '<div class="norm" id="rhythm" style="margin-top:2px"></div>' : ''}
-    ${J.ext ? `<div class="dof"><div class="top"><span class="name">${esc(J.ext.label)}</span><span class="val" id="extV"></span></div><input type="range" id="extS" min="0" max="${J.ext.max}" step="0.5" value="${MECH.ext[MECH.joint]}" aria-label="${esc(J.ext.label)}"></div>` : ''}
+    ${J.ext && !(closed && !J.closed.loads.some(k => k.startsWith('ext'))) ? `<div class="dof"><div class="top"><span class="name">${esc(J.ext.label)}</span><span class="val" id="extV"></span></div><input type="range" id="extS" min="0" max="${J.ext.max}" step="0.5" value="${MECH.ext[MECH.joint]}" aria-label="${esc(J.ext.label)}"></div>` : ''}
     <div class="dof"><div class="top"><span class="name">Body mass</span><span class="val" id="massV"></span></div><input type="range" id="massS" min="40" max="130" step="1" value="${MECH.mass}" aria-label="Body mass"></div>`;
   const effOpts = crossingMuscles(J, MECH.side);
   $('#torqueCol').innerHTML = `<h3><span>${term('Torque')} balance</span><select class="selectbox" id="effSel" aria-label="Effort muscle" style="height:26px;font-size:12px"><option value="auto">Effort: strongest that can hold</option>${effOpts.map(([b, n]) => `<option value="${b}" ${MECH.effort === b ? 'selected' : ''}>Effort: ${esc(n)}</option>`).join('')}</select></h3>
     <div id="answer"></div>`;
   $('#leverCol').innerHTML = `<h3><span>${term('Lever')} arms, drawn to scale</span></h3><svg id="leverSvg" viewBox="0 0 300 118" role="img" aria-label="Lever diagram"></svg><div id="leverTxt"></div>`;
   // wire up
-  $('#sideSeg').querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', () => { MECH.side = b.dataset.side; renderHUD(); MECH_DIRTY = true; }));
-  $('#chainSeg').querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => { MECH.scenario = b.dataset.sc; MECH.effort = MECH.scenario === 'open' ? (J.effort[MECH.dof] || 'auto') : J.closed.effort; renderHUD(); MECH_DIRTY = true; }));
+  $('#sideSeg').querySelectorAll('[data-side]').forEach(b => b.addEventListener('click', () => { MECH.side = b.dataset.side; renderHUD(); MECH_DIRTY = true; $(`#sideSeg [data-side="${MECH.side}"]`)?.focus(); }));
+  $('#chainSeg').querySelectorAll('[data-sc]').forEach(b => b.addEventListener('click', () => { MECH.scenario = b.dataset.sc; MECH.effort = MECH.scenario === 'open' ? (J.effort[MECH.dof] || 'auto') : J.closed.effort; renderHUD(); MECH_DIRTY = true; $(`#chainSeg [data-sc="${MECH.scenario}"]`)?.focus(); }));
   J.dofs.forEach(d => {
     const inp = $('#ds-' + d.k);
     const act = () => { if (MECH.dof !== d.k && !closed) { MECH.dof = d.k; if (J.effort[d.k]) MECH.effort = J.effort[d.k]; document.querySelectorAll('.dof').forEach(x => x.classList.toggle('active', x.dataset.dof === d.k)); const es = $('#effSel'); if (es) es.value = MECH.effort; } };
     inp.addEventListener('input', () => { act(); gsap.killTweensOf(POSE[side][MECH.joint]); POSE[side][MECH.joint][d.k] = +inp.value; applyPose(); syncHUD(); if (LESSON.on) LESSON.free = true; });
     inp.addEventListener('pointerdown', act); inp.addEventListener('focus', act);
   });
-  if (J.ext) $('#extS').addEventListener('input', e => { MECH.ext[MECH.joint] = +e.target.value; MECH_DIRTY = true; syncHUD(); });
+  $('#extS')?.addEventListener('input', e => { MECH.ext[MECH.joint] = +e.target.value; MECH_DIRTY = true; syncHUD(); });
   $('#massS').addEventListener('input', e => {
     MECH.mass = +e.target.value; $('#scopeM').textContent = `${MECH.mass} kg`;
     setBuild(MECH.mass); updateSoft(true);   // the body fills out or slims down with the slider
     MECH_DIRTY = true; syncHUD();
+    if (STRUCT.get(NAV.sel)?.kind === 'skin') { const sc = $('#drawer').scrollTop; renderDrawer(); $('#drawer').scrollTop = sc; }
   });
   $('#effSel').addEventListener('change', e => { MECH.effort = e.target.value; MECH_DIRTY = true; });
   syncHUD();
@@ -1167,12 +1222,14 @@ function syncHUD() {
 }
 function leverSVG(R) {
   const svg = $('#leverSvg'); if (!svg) return;
-  if (!R || R.none || !R.lever) { svg.innerHTML = `<text x="150" y="60" fill="#8f9197" font-size="12" text-anchor="middle">${esc(R?.none || 'No load in this plane')}</text>`; $('#leverTxt').innerHTML = ''; return; }
-  let { e, l, cls } = R.lever;
+  if (!R || R.none || !R.lever || Math.abs(R.tau) < 0.03) {
+    const lines = (R?.none || (Math.abs(R?.tau) >= 0.03 && R.noLever) || 'No load in this plane').match(/.{1,42}(\s|$)/g);   // SVG text does not wrap
+    svg.innerHTML = lines.map((t, i) => `<text x="150" y="${60 + (i - (lines.length - 1) / 2) * 16}" fill="#8f9197" font-size="12" text-anchor="middle">${esc(t.trim())}</text>`).join(''); $('#leverTxt').innerHTML = ''; return; }
+  let { e, l, cls, along } = R.lever;
   // open chain: draw the same perpendicular moment arms the summary quotes, as long as their order still shows this lever class
   if (!R.closed) {
     const mE = Math.abs(R.mEff) / (R.bilateral ? R.effRows.length : 1), mL = R.loadArm;
-    if (mE > 1e-4 && mL > 1e-4 && (cls === 1 || (cls === 3) === (mE < mL))) { e = cls === 1 ? -mE : mE; l = mL; }
+    if (mE > 1e-4 && mL > 1e-4 && (cls === 1 || (cls === 3) === (mE < mL))) { e = cls === 1 ? -mE : mE; l = mL; along = false; }
   }
   const ec = e * 100, lc = l * 100;
   const lo = Math.min(0, ec), hi = Math.max(lc, ec), pad = 26, W = 300, x = v => pad + (v - lo) / Math.max(hi - lo, 1e-3) * (W - 2 * pad);
@@ -1192,7 +1249,7 @@ function leverSVG(R) {
   const ex = { 1: 'A see-saw.', 2: 'A wheelbarrow.', 3: 'Tweezers: speed and range over force.' };
   const ma = Math.abs(ec) / Math.max(lc, 1e-6);
   $('#leverTxt').innerHTML = `<div class="class-line">${term('Class ' + cls + ' lever')} <span>· ${names[cls]}</span></div>
-    <div class="class-note">${ex[cls]} ${term('Mechanical advantage', 'MA')} <span class="mono">${fmt(ma, 2)}</span>${R.closed?.fulcrum === 'mtHeads' ? ` here, <span class="mono">${fmt(Math.abs(R.mEff) / Math.max(R.loadArm, 1e-6), 2)}</span> about the ankle` : ''}.</div>`;
+    <div class="class-note">${ex[cls]} ${term('Mechanical advantage', 'MA')} <span class="mono">${fmt(ma, 2)}</span>${R.closed?.fulcrum === 'mtHeads' ? ` here, <span class="mono">${fmt(Math.abs(R.mEff) / Math.max(R.loadArm, 1e-6), 2)}</span> about the ankle` : ''}.${along ? ' Distances here are measured along the bone.' : ''}</div>`;
 }
 function answerHTML(R) {
   if (!R || R.none) return `<p class="small-note">${esc(R?.none || '')}</p>`;
@@ -1242,26 +1299,46 @@ function updateHUDValues() {
 
 // ─── Lessons ──────────────────────────────────────────────────────────────
 const LESSON = { on: false, L: null, i: 0, free: false };
+function neutralPose() {
+  for (const joints of Object.values(POSE)) for (const t of Object.values(joints)) gsap.killTweensOf(t);
+  resetPose(); applyPose();
+}
+function defaultLayers() {
+  Object.assign(LAYER_ON, { skin: true, bone: true, muscle: true, nerve: true, artery: true, vein: true }); SKIN_OPACITY = 0.18; OPTS.planes = false;
+  if (SAVED_LAYERS.v) SAVED_LAYERS.v = { ...LAYER_ON };
+  renderLayers();
+}
+function resetAll() {
+  if (LESSON.on) endLesson();
+  MECH.mass = 70; $('#scopeM').textContent = '70 kg'; setBuild(70);
+  for (const j of JOINT_ORDER) MECH.ext[j] = JOINTS[j].ext ? JOINTS[j].ext.def : 0;
+  OPTS.planes = false; API.reset(); updateSoft(true);
+}
 function startLesson(id) {
   const L = LESSONS.find(x => x.id === id); if (!L) return;
   Object.assign(LESSON, { on: true, L, i: 0, free: false });
+  neutralPose(); defaultLayers(); applyVisibility();   // no pose or hidden layer left over from the last lesson
   if (innerWidth <= 760) app.classList.add('panel-closed');
   runStep();
 }
 function runStep() {
   const { L, i } = LESSON, st = L.steps[i];
-  LESSON.free = false;
+  LESSON.free = LESSON.tab = false;
   const el = $('#lessonCard'); el.hidden = false;   // shown first, so the step's camera frames around it
   try { st.run && st.run(); } catch (err) { console.error(err); }
-  el.innerHTML = `<div class="eyebrow"><span>${esc(L.title)}</span><span class="num">${i + 1} / ${L.steps.length}</span></div><h3>${esc(st.t)}</h3><div class="body">${st.b}</div>${st.live ? '<div class="live" id="lessonLive"></div>' : ''}
+  el.innerHTML = `<div class="eyebrow"><span>${esc(L.title)}</span><span class="num">${i + 1} / ${L.steps.length}</span></div><h3>${esc(st.t)}</h3><div class="body">${st.b}</div>${st.live ? '<div class="live" id="lessonLive"></div>' : ''}${LESSON.tab && innerWidth <= 1180 ? '<button class="linkbtn" id="lDetails">Open details</button>' : ''}
     <div class="lesson-nav"><div class="dots">${L.steps.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
     <button class="btn" id="lPrev" ${i === 0 ? 'disabled' : ''}>Back</button>${i < L.steps.length - 1 ? '<button class="btn primary" id="lNext">Next</button>' : '<button class="btn primary" id="lNext">Finish</button>'}<button class="btn" id="lExit" aria-label="Close lesson">Close</button></div>`;
-  $('#lPrev').addEventListener('click', () => { LESSON.i--; runStep(); });
-  $('#lNext').addEventListener('click', () => { if (LESSON.i < L.steps.length - 1) { LESSON.i++; runStep(); } else endLesson(); });
+  $('#lPrev').addEventListener('click', () => { LESSON.i--; runStep(); $(LESSON.i ? '#lPrev' : '#lNext').focus({ preventScroll: true }); });
+  $('#lNext').addEventListener('click', () => { if (LESSON.i < L.steps.length - 1) { LESSON.i++; runStep(); $('#lNext').focus({ preventScroll: true }); } else endLesson(); });
   $('#lExit').addEventListener('click', endLesson);
+  $('#lDetails')?.addEventListener('click', () => { closePanelOnPhone(); app.classList.add('drawer-open'); });
   updateLessonLive();
 }
-function endLesson() { LESSON.on = false; $('#lessonCard').hidden = true; }
+function endLesson() {
+  LESSON.on = false; $('#lessonCard').hidden = true;
+  if (OPTS.planes) API.planes(false);
+}
 function updateLessonLive() {
   if (!LESSON.on) return; const st = LESSON.L.steps[LESSON.i], el = $('#lessonLive');
   if (st.live && el) el.textContent = st.live();
@@ -1270,8 +1347,7 @@ function updateLessonLive() {
 // ─── API used by lessons and controls ─────────────────────────────────────
 const API = {
   reset() {
-    gsap.globalTimeline.getChildren(true, true, false).forEach(t => { if (t.targets && t.targets().some(x => Object.values(POSE).some(sv => Object.values(sv).includes(x)))) t.kill(); });
-    resetPose(); applyPose();
+    neutralPose();
     Object.assign(LAYER_ON, { skin: true, bone: true, muscle: true, nerve: true, artery: true, vein: true }); SKIN_OPACITY = 0.18; SAVED_LAYERS.v = null;
     Object.assign(MECH, { joint: 'elbow', side: 'R', dof: 'flex', scenario: 'open', effort: 'biceps' });
     renderLayers(); renderHUD(); goBody();
@@ -1302,7 +1378,7 @@ const API = {
     if (SAVED_LAYERS.v) Object.assign(SAVED_LAYERS.v, LAYER_ON);
     renderLayers(); applyVisibility();
   },
-  tab(name) { DRAWER_TAB = name; renderDrawer(); },
+  tab(name) { DRAWER_TAB = name; LESSON.tab = true; renderDrawer(); },
   liveLine() { return findingText(MR, false); },
   liveFormula() {
     const R = MR; if (!R || R.none || !R.ok) return findingText(R, false);
@@ -1322,7 +1398,7 @@ let lastT = performance.now(), lastSlow = 0, drawerTimer = 0;
 function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
-  if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) updateSectionPlane(); }
+  if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) { updateSectionPlane(); const n = $('#secCount'); if (n) n.textContent = NAV.sliceList.length; } }
   if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawer').scrollTop; renderDrawer(); $('#drawer').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
