@@ -994,7 +994,7 @@ function headSkullField(x, y, z) {
   d = headSmin(d, headChain(ax, y, z, [0.05, 0.082, 0.066, 0.0055, 0.0485, 0.06, 0.07, 0.0065, 0.044, 0.046, 0.071, 0.009]), 0.008);
   d = headSmin(d, headEll(ax, y, z, 0.041, 0.046, 0.06, 0.0165, 0.0145, 0.018), 0.008);
   d = headSmin(d, headChain(ax, y, z, [0.046, 0.05, 0.073, 0.0048, 0.033, 0.0495, 0.0785, 0.005, 0.018, 0.052, 0.079, 0.0062]), 0.006);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.028, 0.054, 0.031, 0.026, 0.027), 0.01);          // maxilla
+  d = headSmin(d, headEll(ax, y, z, 0, 0.032, 0.048, 0.036, 0.026, 0.03), 0.01);           // maxilla body, flat-faced with a shallow canine fossa
   d = headSmin(d, headEll(ax, y, z, 0.027, 0.02, 0.02, 0.011, 0.016, 0.014), 0.008);      // maxillary tuberosity / infratemporal
   d = headSmin(d, headChain(ax, y, z, [0.022, 0.032, 0.022, 0.005, 0.0235, 0.004, 0.012, 0.0045]), 0.006);    // pterygoid plate
   d = headSmin(d, headChain(ax, y, z, [0.0125, 0.052, 0.079, 0.0062, 0.0115, 0.0765, 0.0815, 0.0062]), 0.006);  // frontal process of maxilla
@@ -1013,6 +1013,8 @@ function headSkullField(x, y, z) {
   // cavities: orbit (tapered cone, axis 23 deg medial-posterior), piriform aperture, foramen magnum, ear canal
   const dx = ax - 0.0325, dz = z - 0.081, w = -0.39 * dx - 0.92 * dz, u = 0.92 * dx - 0.39 * dz, v = y - 0.067;
   const s = 1 - 0.62 * smooth(0, 0.048, w), e = (Math.sqrt((u / 0.0205) ** 2 + (v / 0.0165) ** 2) / s - 1) * 0.0165 * s;
+  const eo = (Math.sqrt((u / 0.0245) ** 2 + (v / 0.0205) ** 2) / s - 1) * 0.0205 * s;
+  d = headSmin(d, Math.max(eo, w - 0.046, -0.003 - w), 0.004);                              // orbital walls: a closed socket, so the orbit reads deep
   d = headSmax(d, -Math.max(e, w - 0.04), 0.0035);
   const hw = 0.0115 - 0.0065 * smooth(0.034, 0.056, y), pe = Math.sqrt((ax / hw) ** 2 + ((y - 0.0425) / 0.0165) ** 2) - 1;
   d = headSmax(d, -Math.max(pe * 0.0095, 0.052 - z), 0.0025);
@@ -1028,44 +1030,82 @@ function headSkinField(x, y, z) {
   const yy = y - 0.075 * z, fw = 1 - 0.17 * smooth(-0.02, 0.085, z);
   let d = headEll(ax / fw, yy, z, 0, 0.098, -0.012, 0.0755, 0.081, 0.098);                 // scalp over the vault, ~6 mm
   d = headSmin(d, headEll(ax, y, z, 0, 0.082, 0.026, 0.05, 0.056, 0.07), 0.016);            // forehead
-  d = headSmin(d, headEll(ax, y, z, 0, 0.042, 0.052, 0.058, 0.05, 0.048), 0.02);            // midface over the maxilla and cheekbones
-  d = headSmin(d, headEll(ax, y, z, 0.046, 0.034, 0.05, 0.024, 0.03, 0.03), 0.014);         // cheeks
-  d = headSmin(d, headEll(ax, y, z, 0.059, 0.022, 0.006, 0.016, 0.027, 0.025), 0.016);      // masseter bulk
-  d = headSmin(d, headChain(ax, y, z, [0, -0.026, 0.079, 0.0165, 0.026, -0.023, 0.063, 0.016, 0.043, -0.016, 0.026, 0.0155, 0.05, -0.009, -0.004, 0.015, 0.054, 0.02, -0.004, 0.012], 1, 0.8, 1, 0.01), 0.02);   // jaw line and chin
-  d = headSmin(d, headEll(ax, y, z, 0, -0.03, 0.084, 0.02, 0.014, 0.011), 0.01);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.006, 0.07, 0.034, 0.026, 0.026), 0.014);          // mouth region
-  d = headSmin(d, headCap(ax, y, z, 0, 0.03, -0.02, 0, -0.06, -0.01, 0.046, 0.04), 0.03);   // under the jaw, into the neck
-  // nose: bridge to tip, wings
-  d = headSmin(d, headCap(ax * 1.7, y, z, 0, 0.074, 0.094, 0, 0.034, 0.12, 0.004, 0.0085), 0.008);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.035, 0.114, 0.0085, 0.008, 0.0085), 0.008);
-  d = headSmin(d, headEll(ax, y, z, 0.0115, 0.0315, 0.102, 0.0072, 0.0068, 0.0082), 0.009);
-  d = headSmax(d, -headEll(ax, y, z, 0.0062, 0.0255, 0.11, 0.0035, 0.002, 0.004), 0.0015);  // nostrils
-  // lips and the mouth line
-  d = headSmin(d, headEll(ax, y, z, 0, 0.0145, 0.0905, 0.024, 0.0075, 0.0088), 0.007);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.0012, 0.088, 0.021, 0.0078, 0.0088), 0.007);
-  d = headSmax(d, -headEll(ax, y, z, 0, 0.0082, 0.097, 0.025, 0.0011, 0.012), 0.0012);
-  // eyes: hollow under the brow, then the closed lids over the globe
-  d = headSmax(d, -headEll(ax, y, z, 0.033, 0.066, 0.099, 0.019, 0.013, 0.014), 0.008);
-  d = headSmin(d, headEll(ax, y, z, 0.033, 0.0655, 0.077, 0.0128, 0.0118, 0.0128), 0.004);
-  // ears: a tilted plate behind the jaw joint with the bowl of the concha pressed in
-  const ey = (y - 0.052) * 0.96 + (z + 0.004) * 0.28, ez = (z + 0.004) * 0.96 - (y - 0.052) * 0.28;
-  let ear = headEll(ax, ey, ez, 0.074, 0, 0, 0.0075, 0.031, 0.017);
-  ear = headSmax(ear, -headEll(ax, ey, ez, 0.0815, -0.004, 0.002, 0.004, 0.013, 0.008), 0.002);
-  d = headSmin(d, ear, 0.004);
+  d = headSmin(d, headEll(ax, y, z, 0.05, 0.076, 0.03, 0.014, 0.03, 0.026), 0.016);         // temples over temporalis
+  d = headSmin(d, headEll(ax, y, z, 0.046, 0.04, -0.016, 0.024, 0.032, 0.03), 0.016);       // over the temporal bone and mastoid
+  d = headSmin(d, headEll(ax, y, z, 0, 0.04, 0.03, 0.07, 0.05, 0.06), 0.018);               // midface mass: cheekbone to cheekbone
+  d = headSmin(d, headEll(ax, y, z, 0, 0.01, 0.045, 0.052, 0.035, 0.055), 0.018);           // muzzle over the teeth
+  d = headSmin(d, headEll(ax, y, z, 0.045, 0.048, 0.06, 0.022, 0.016, 0.025), 0.014);       // malar eminence
+  d = headSmin(d, headEll(ax, y, z, 0.034, 0.047, 0.066, 0.022, 0.014, 0.022), 0.012);      // infraorbital cheek
+  d = headSmin(d, headEll(ax, y, z, 0.028, 0.087, 0.074, 0.02, 0.008, 0.015), 0.016);       // brow
+  d = headSmin(d, headEll(ax, y, z, 0.054, 0.014, 0.004, 0.011, 0.03, 0.024), 0.014);       // masseter
+  // jaw line as one smooth bar (body, gonial angle, up the ramus); the neck tube takes over below it
+  d = headSmin(d, headChain(ax, y, z, [0, -0.034, 0.075, 0.0105, 0.022, -0.03, 0.065, 0.0115, 0.038, -0.025, 0.045, 0.012, 0.047, -0.019, 0.016, 0.012, 0.05, -0.013, -0.01, 0.012, 0.053, 0.012, -0.015, 0.0115, 0.054, 0.03, -0.012, 0.011]), 0.016);
+  const zc = z + 26 * ax * ax;   // lips and chin follow the curve of the dental arch
+  d = headSmin(d, headEll(ax, y, zc, 0, -0.028, 0.086, 0.0165, 0.017, 0.0115), 0.012);    // chin
+  d = headSmax(d, (-0.0282 - 0.21 * z - y) * 0.978, 0.006);                                   // flat underside along the jaw line, meets the neck square-on
+  // collar: the neck tube ends in a flat cap (centre AO+(0,-0.0009,0.0052), axis tilted 25 deg back, r 0.056 x 0.058). A capped
+  // cylinder 3.5 mm proud of it, rigid with the head, hides the cap edge and stops just below it with a flat underside
+  const cy = y + 0.0009, cz = z - 0.0052, cs = 0.904 * cy - 0.428 * cz, qr = Math.hypot(ax * 1.036, 0.428 * cy + 0.904 * cz) - 0.0575, qs = Math.abs(cs - 0.037) - 0.039;
+  d = headSmin(d, Math.min(Math.max(qr, qs), 0) + Math.hypot(Math.max(qr, 0), Math.max(qs, 0)) - 0.004, 0.012);
+  if (ax < 0.058 && y > -0.03 && y < 0.1 && z > 0.06) {
+    // lips: upper lip and philtrum, vermilions, the mouth line
+    d = headSmin(d, headEll(ax, y, zc, 0, 0.019, 0.086, 0.027, 0.013, 0.018), 0.008);
+    d = headSmin(d, headEll(ax, y, zc, 0, 0.0105, 0.095, 0.022, 0.0058, 0.0125), 0.005);
+    d = headSmin(d, headEll(ax, y, zc, 0, -0.0015, 0.093, 0.02, 0.0065, 0.0115), 0.005);
+    d = headSmax(d, -headEll(ax, y, zc, 0, 0.0045, 0.1, 0.0245, 0.0012, 0.012), 0.0015);
+    // nose: pyramid, dorsum, tip lobules, alae, columella, nostrils
+    d = headSmin(d, headCap(ax * 1.25, y, z, 0, 0.074, 0.086, 0, 0.036, 0.103, 0.006, 0.014), 0.008);
+    d = headSmin(d, headCap(ax * 1.6, y, z, 0, 0.077, 0.092, 0, 0.042, 0.119, 0.0042, 0.0062), 0.006);
+    d = headSmin(d, headEll(ax, y, z, 0.004, 0.0368, 0.117, 0.0072, 0.008, 0.0085), 0.005);
+    d = headSmin(d, headCap(ax, y, z, 0.0125, 0.0295, 0.1005, 0.009, 0.031, 0.111, 0.0058, 0.0048), 0.004);
+    d = headSmin(d, headCap(ax * 1.4, y, z, 0, 0.031, 0.117, 0, 0.0285, 0.104, 0.0034, 0.0034), 0.004);
+    d = headSmax(d, -headEll(ax, y, z, 0.0066, 0.0255, 0.108, 0.0042, 0.0028, 0.0062), 0.003);
+    // eyes: hollow under the brow, the closed lids over the globe, and the lash line where they meet
+    d = headSmax(d, -headEll(ax, y, z, 0.033, 0.07, 0.1, 0.017, 0.01, 0.012), 0.006);
+    d = headSmin(d, headEll(ax, y, z, 0.033, 0.0655, 0.0775, 0.0135, 0.012, 0.0125), 0.004);
+    const ex = ax - 0.033, er = Math.hypot(ex, y - 0.0655, z - 0.0775), yl = 0.0615 + 0.005 * (ex / 0.0135) ** 2;
+    d = headSmax(d, -Math.max(Math.abs(y - yl) - 0.0016, er - 0.0148, 0.0112 - er, 0.074 - z), 0.0015);
+  }
+  if (ax > 0.058 && y > 0.008 && y < 0.1 && z > -0.06 && z < 0.026) {
+    // ear: a plate flaring out behind, rolled helix rim, antihelix, concha bowl, tragus (u up the ear, v forward, w out)
+    const py = y - 0.055, pz = z + 0.016, u = py * 0.966 - pz * 0.259, v = pz * 0.966 + py * 0.259, w = (ax - 0.077 + 0.3 * v) / 1.044;
+    const e2 = (a, b, ra, rb) => { const k0 = Math.hypot(a / ra, b / rb), k1 = Math.hypot(a / ra / ra, b / rb / rb); return k0 * (k0 - 1) / k1; };
+    const s = headSmin(e2(u - 0.005, v, 0.026, 0.0172), e2(u + 0.019, v - 0.003, 0.0115, 0.0095), 0.008), q = Math.abs(w) - 0.0022;
+    let ear = Math.min(Math.max(s, q), 0) + Math.hypot(Math.max(s, 0), Math.max(q, 0)) - 0.0008;
+    const rr = 0.0032 * smooth(-0.024, -0.012, u);
+    if (rr > 0.0004) ear = headSmin(ear, Math.hypot(s + 0.0032, w - 0.0012) - rr, 0.002);                       // helix
+    ear = headSmin(ear, headChain(u, v, w, [0.017, -0.003, 0.0025, 0.0022, 0.004, -0.009, 0.003, 0.0024, -0.01, -0.007, 0.003, 0.0024, -0.016, 0.0, 0.0025, 0.0022]), 0.002);   // antihelix to antitragus
+    ear = headSmin(ear, headCap(u, v, w, 0.006, -0.008, 0.003, 0.016, 0.006, 0.0025, 0.002, 0.0018), 0.002);     // superior crus
+    ear = headSmax(ear, -headEll(u, v, w, -0.004, 0.004, 0.0045, 0.0105, 0.0075, 0.0045), 0.0015);           // concha
+    ear = headSmin(ear, headEll(u, v, w, -0.006, 0.015, 0.003, 0.0045, 0.006, 0.0035), 0.002);                // tragus
+    d = headSmin(d, ear, 0.004);
+  }
   return d;
 }
 
+// mandible body: a curved sheet between the rounded lower border (L) and the alveolar ridge under the lower teeth (U)
+const MAND_L = [0, -0.0305, 0.0775, 0.015, -0.03, 0.0725, 0.027, -0.0285, 0.058, 0.036, -0.026, 0.037, 0.0425, -0.0215, 0.012, 0.0475, -0.0155, -0.009, 0.0495, -0.013, -0.0145];
+const MAND_U = [0, -0.0115, 0.0745, 0.0135, -0.0115, 0.0695, 0.0238, -0.011, 0.0565, 0.0298, -0.0105, 0.0405, 0.032, -0.01, 0.024, 0.0345, -0.009, 0.008, 0.04, -0.007, -0.002];
+const MAND_BODY = (() => {
+  const P = (A, i) => V(A[i * 3], A[i * 3 + 1], A[i * 3 + 2]), T = [];
+  for (let i = 0; i < 6; i++) T.push([P(MAND_L, i), P(MAND_L, i + 1), P(MAND_U, i + 1)], [P(MAND_L, i), P(MAND_U, i + 1), P(MAND_U, i)]);
+  return triSet(T);
+})();
+const chainOf = (A, r) => A.flatMap((v, i) => (i % 3 === 2 ? [v, r] : [v]));
+const MAND_LC = chainOf(MAND_L, 0.0058), MAND_UC = chainOf(MAND_U, 0.0042);
 function headMandibleField(x, y, z) {
   const ax = Math.abs(x);
-  // body: U-shaped bar, deeper at the symphysis, flaring to the angle
-  let d = headChain(ax, y, z, [0, -0.0225, 0.0745, 0.0065, 0.014, -0.0225, 0.071, 0.0065, 0.026, -0.0215, 0.0585, 0.0065, 0.0335, -0.02, 0.038, 0.0065, 0.0405, -0.0165, 0.012, 0.0065, 0.0475, -0.0085, -0.008, 0.0068, 0.0495, -0.006, -0.0125, 0.0068], 1, 0.4545, 1, 0.004);
-  d = headSmin(d, headEll(ax, y, z, 0, -0.0265, 0.078, 0.0175, 0.0105, 0.0085), 0.006);      // chin
-  d = headSmin(d, headEll(ax, y, z, 0.0125, -0.033, 0.0785, 0.0065, 0.0045, 0.005), 0.003);  // mental tubercles
-  // ramus: flat plate between the gonial angle, condyle and coronoid process; leans outward toward the condyle
+  let d = sheetDist(ax, y, z, MAND_BODY) - 0.0042;                                             // body
+  d = headSmin(d, headChain(ax, y, z, MAND_LC), 0.005);                                        // rounded lower border
+  d = headSmin(d, headChain(ax, y, z, MAND_UC), 0.004);                                        // alveolar ridge
+  d = headSmin(d, headEll(ax, y, z, 0, -0.022, 0.074, 0.017, 0.013, 0.0085), 0.006);          // symphysis
+  d = headSmin(d, headEll(ax, y, z, 0, -0.0285, 0.0805, 0.013, 0.0075, 0.006), 0.005);        // mental protuberance (chin)
+  d = headSmin(d, headEll(ax, y, z, 0.0125, -0.032, 0.0785, 0.0055, 0.004, 0.0045), 0.003);   // mental tubercles
+  // ramus: a plate with fully rounded borders between the gonial angle, condyle and coronoid process; leans outward toward the condyle
   const xp = 0.0495 + 0.0045 * Math.min(1, Math.max(0, (y + 0.01) / 0.05));
-  const w1 = headPoly(y, z, [-0.017, -0.0165, -0.0135, 0.008, -0.0045, 0.03, 0.002, 0.0385, 0.014, 0.0385, 0.0185, 0.0285, 0.0235, 0.0305, 0.0335, 0.046, 0.0285, 0.026, 0.026, 0.004, 0.024, -0.0125]);
-  const w2 = Math.abs(ax - xp) - 0.002;
-  d = headSmin(d, Math.min(Math.max(w1, w2), 0) + Math.sqrt(Math.max(w1, 0) ** 2 + Math.max(w2, 0) ** 2) - 0.0026, 0.006);
+  const w1 = headPoly(y, z, [-0.017, -0.0165, -0.0135, 0.008, -0.0045, 0.03, 0.002, 0.0385, 0.014, 0.0385, 0.0185, 0.0285, 0.0235, 0.0305, 0.0328, 0.045, 0.0285, 0.026, 0.026, 0.004, 0.024, -0.0125]);
+  const w2 = Math.abs(ax - xp) - 0.0006;
+  d = headSmin(d, Math.min(Math.max(w1, w2), 0) + Math.sqrt(Math.max(w1, 0) ** 2 + Math.max(w2, 0) ** 2) - 0.0036, 0.006);
   d = headSmin(d, headEll(ax, y, z, 0.0555, 0.0415, 0.0085, 0.0115, 0.0052, 0.0058), 0.004);  // condylar head
   return d;
 }
@@ -1080,13 +1120,27 @@ function headMandibleField(x, y, z) {
   attachMesh(hF, mg.translate(P0.x, P0.y, P0.z), md, 'bone');
   // teeth: 7 a side per arch, spaced by crown width (incisors to molars, mm) along the alveolar curves
   const W = [8.5, 6.5, 7.5, 7, 6.5, 10, 9], tot = W.reduce((x, y) => x + y), teeth = [], lteeth = [];
+  // crown shapes: a squared-off sphere (superellipsoid), x along the arch, z labial-lingual; incisors thin to a blade at the
+  // biting edge, canines taper to a point, premolars and molars are blocky with a dished occlusal table
+  const tooth = (k, hw, hh, up) => {
+    const g = new THREE.SphereGeometry(1, 14, 10), a = g.attributes.position, sp = (v, e) => Math.sign(v) * Math.abs(v) ** e;
+    const e = [0.5, 0.5, 0.7, 0.55, 0.55, 0.42, 0.42][k], ht = [0.0036, 0.0033, 0.0042, 0.0046, 0.0046, 0.0054, 0.0052][k];
+    for (let i = 0; i < a.count; i++) {
+      let x = sp(a.getX(i), e), y = sp(a.getY(i), e), z = sp(a.getZ(i), e);
+      const tip = Math.max(0, -y * up);   // 0 at the neck, 1 at the biting edge
+      if (k < 2) z *= 1 - 0.62 * tip; else if (k === 2) { x *= 1 - 0.5 * tip * tip; z *= 1 - 0.25 * tip; } else y += up * 0.12 * tip * (1 - Math.abs(x)) * (1 - Math.abs(z));
+      a.setXYZ(i, x * hw, y * hh, z * ht);
+    }
+    g.computeVertexNormals(); return g;
+  };
   const arch = (pts, y, out, s) => {
     for (const sg of [1, -1]) {
       const c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => V(sg * x, y, z))), fit = c.getLength() / (tot / 1000);
       let acc = 0;
       W.forEach((w, k) => {
-        const p = c.getPointAt((acc + w / 2) / tot), r = w / 2000 * fit * 1.08; acc += w;
-        out.push(ell(r * (k > 4 ? 1.05 : 0.85), 0.0064 * s, r * (k < 3 ? 0.7 : 1), P0.clone().add(p), 10));
+        const t = (acc + w / 2) / tot, p = c.getPointAt(t), tg = c.getTangentAt(t), r = w / 2000 * fit * 0.98; acc += w;
+        const g = tooth(k, r, 0.0064 * s, s > 0.97 ? 1 : -1);
+        g.rotateY(Math.atan2(-tg.z, tg.x)); g.translate(P0.x + p.x, P0.y + p.y, P0.z + p.z); out.push(g);
       });
     }
   };
@@ -1654,7 +1708,7 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
   addSweepMesh(SKIN_ST, torso, 'skin', { regionFn: p => (p.y > 1.2 ? 'thorax' : 'core') });
   const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: () => [0.056, 0.058] });
   addSweepMesh(SKIN_ST, neck, 'skin', { region: 'head' });
-  const hs = headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.108, 0.196, 0.003), headAxis(-0.126, 0.136, 0.003));
+  const hs = headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.075, 0.193, 0.003), headAxis(-0.126, 0.136, 0.003));
   attachMesh(FR.C.head, hs.translate(AO.x, AO.y, AO.z), SKIN_ST, 'skin', { region: 'head' });
   for (const sd of SIDES) {
     const k = sd.k, F = FR[k];
