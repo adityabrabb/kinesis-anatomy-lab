@@ -1126,11 +1126,11 @@ function headSkullField(x, y, z) {
   d = headSmin(d, headEll(ax, y, z, 0.027, 0.02, 0.02, 0.011, 0.016, 0.014), 0.008);      // maxillary tuberosity / infratemporal
   d = headSmin(d, headChain(ax, y, z, [0.022, 0.032, 0.022, 0.005, 0.0235, 0.004, 0.012, 0.0045]), 0.006);    // pterygoid plate
   d = headSmin(d, headChain(ax, y, z, [0.0125, 0.052, 0.079, 0.0062, 0.0115, 0.0765, 0.0815, 0.0062]), 0.006);  // frontal process of maxilla
-  d = headSmin(d, headChain(ax, y, z, [0, 0.0765, 0.0825, 0.0062, 0, 0.06, 0.0935, 0.0058], 0.55, 1, 1), 0.005);  // nasal bones
+  d = headSmin(d, headChain(ax, y, z, [0, 0.0765, 0.0825, 0.0062, 0, 0.0635, 0.0915, 0.0056], 0.55, 1, 1), 0.006);  // nasal bones: end above the aperture, so it does not cut them to a feather edge
   d = headSmin(d, headEll(ax, y, z, 0, 0.026, 0.0835, 0.0045, 0.0045, 0.0045), 0.004);    // anterior nasal spine
-  // alveolar process of the maxilla, hard palate
-  d = headSmin(d, headChain(ax, y, z, [0, 0.021, 0.0815, 0.0072, 0.01, 0.021, 0.0745, 0.0072, 0.02, 0.021, 0.0565, 0.0072, 0.0275, 0.021, 0.0335, 0.0072], 1, 0.55, 1), 0.004);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.011, 0.055, 0.026, 0.0055, 0.032), 0.004);
+  // alveolar process of the maxilla (follows the upper tooth arch in 2.7, wide enough at the back to sheathe the molar necks), hard palate
+  d = headSmin(d, headChain(ax, y, z, [0, 0.021, 0.0815, 0.0072, 0.0115, 0.021, 0.0745, 0.0072, 0.021, 0.021, 0.06, 0.0074, 0.0262, 0.0204, 0.044, 0.0081, 0.0283, 0.0204, 0.024, 0.0081], 1, 0.55, 1), 0.004);
+  d = headSmin(d, headEll(ax, y, z, 0, 0.011, 0.055, 0.026, 0.0055, 0.032), 0.007);
   // zygomatic arch (flat bar), mastoid process, styloid
   d = headSmin(d, headChain(ax, y, z, [0.05, 0.05, 0.068, 0.0045, 0.0655, 0.054, 0.046, 0.0045, 0.0675, 0.0545, 0.025, 0.0045, 0.064, 0.049, 0.004, 0.0045], 1, 0.62, 1), 0.004);
   d = headSmin(d, headChain(ax, y, z, [0.047, 0.036, -0.014, 0.0105, 0.0465, 0.004, -0.009, 0.0055]), 0.008);
@@ -1141,11 +1141,12 @@ function headSkullField(x, y, z) {
   // cavities: orbit (tapered cone, axis 23 deg medial-posterior), piriform aperture, foramen magnum, ear canal
   const dx = ax - 0.0325, dz = z - 0.081, w = -0.39 * dx - 0.92 * dz, u = 0.92 * dx - 0.39 * dz, v = y - 0.067;
   const s = 1 - 0.62 * smooth(0, 0.048, w), e = (Math.sqrt((u / 0.0205) ** 2 + (v / 0.0165) ** 2) / s - 1) * 0.0165 * s;
-  const eo = (Math.sqrt((u / 0.0245) ** 2 + (v / 0.0205) ** 2) / s - 1) * 0.0205 * s;
-  d = headSmin(d, Math.max(eo, w - 0.046, -0.003 - w), 0.004);                              // orbital walls: a closed socket, so the orbit reads deep
+  const eo = e - 0.0056;   // the wall is an even ~5.5 mm, two grid cells: one that tapered with the cone fell below the grid at the apex and tore
+  d = headSmin(d, Math.max(eo, w - 0.046, -0.003 - w), 0.007);                              // orbital walls: a closed socket, so the orbit reads deep
   d = headSmax(d, -Math.max(e, w - 0.04), 0.0035);
-  const hw = 0.0115 - 0.0065 * smooth(0.034, 0.056, y), pe = Math.sqrt((ax / hw) ** 2 + ((y - 0.0425) / 0.0165) ** 2) - 1;
-  d = headSmax(d, -Math.max(pe * 0.0095, 0.052 - z), 0.0025);
+  const hw = 0.0115 - 0.0065 * smooth(0.034, 0.056, y), pk = Math.hypot(ax / hw, (y - 0.0425) / 0.0165);
+  const pe = pk * (pk - 1) / Math.max(1e-6, Math.hypot(ax / hw / hw, (y - 0.0425) / 0.0165 / 0.0165));   // true-ish distance, so the rim rounds evenly all the way up
+  d = headSmax(d, -Math.max(pe, 0.052 - z), 0.004);
   const fm = Math.sqrt((ax / 0.0125) ** 2 + ((z + 0.0135) / 0.0155) ** 2) - 1;
   d = headSmax(d, -Math.max(fm * 0.012, y - 0.02), 0.002);
   d = headSmax(d, -headCap(ax, y, z, 0.0725, 0.05, -0.004, 0.05, 0.0505, -0.003, 0.0042, 0.0042), 0.0015);
@@ -1185,14 +1186,15 @@ function headSkinField(x, y, z) {
     d = headSmin(d, headCap(ax * 1.25, y, z, 0, 0.074, 0.086, 0, 0.036, 0.103, 0.006, 0.014), 0.008);
     d = headSmin(d, headCap(ax * 1.6, y, z, 0, 0.077, 0.092, 0, 0.042, 0.119, 0.0042, 0.0062), 0.006);
     d = headSmin(d, headEll(ax, y, z, 0.004, 0.0368, 0.117, 0.0072, 0.008, 0.0085), 0.005);
-    d = headSmin(d, headCap(ax, y, z, 0.0125, 0.0295, 0.1005, 0.009, 0.031, 0.111, 0.0058, 0.0048), 0.004);
-    d = headSmin(d, headCap(ax * 1.4, y, z, 0, 0.031, 0.117, 0, 0.0285, 0.104, 0.0034, 0.0034), 0.004);
-    d = headSmax(d, -headEll(ax, y, z, 0.0066, 0.0255, 0.108, 0.0042, 0.0028, 0.0062), 0.003);
+    d = headSmin(d, headCap(ax, y, z, 0.0128, 0.03, 0.099, 0.0092, 0.0315, 0.1105, 0.006, 0.005), 0.007);
+    d = headSmin(d, headCap(ax * 1.2, y, z, 0, 0.0315, 0.116, 0, 0.0275, 0.101, 0.0038, 0.0042), 0.005);
+    d = headSmax(d, -headEll(ax, y, z, 0.0072, 0.0262, 0.106, 0.0038, 0.0054, 0.0056), 0.003);   // over two grid cells each way, or the rim meshes as pits
     // eyes: hollow under the brow, the closed lids over the globe, and the lash line where they meet
     d = headSmax(d, -headEll(ax, y, z, 0.033, 0.07, 0.1, 0.017, 0.01, 0.012), 0.006);
     d = headSmin(d, headEll(ax, y, z, 0.033, 0.0655, 0.0775, 0.0135, 0.012, 0.0125), 0.004);
-    const ex = ax - 0.033, er = Math.hypot(ex, y - 0.0655, z - 0.0775), yl = 0.0615 + 0.005 * (ex / 0.0135) ** 2;
-    d = headSmax(d, -Math.max(Math.abs(y - yl) - 0.0016, er - 0.0148, 0.0112 - er, 0.074 - z), 0.0015);
+    // (a soft dent that fades out before the corners: a slot cut to the corners is thinner than the grid there and tears)
+    const ex = ax - 0.033, yl = 0.0615 + 0.005 * (ex / 0.0135) ** 2;
+    d += 0.0018 * Math.exp(-(((y - yl) / 0.0023) ** 2)) * (1 - smooth(0.009, 0.0145, Math.abs(ex))) * smooth(0.074, 0.08, z);
   }
   if (ax > 0.058 && y > 0.008 && y < 0.1 && z > -0.06 && z < 0.026) {
     // ear: a plate flaring out behind, rolled helix rim, antihelix, concha bowl, tragus (u up the ear, v forward, w out)
@@ -1252,18 +1254,19 @@ function headMandibleField(x, y, z) {
     g.computeVertexNormals(); return g;
   };
   const arch = (pts, y, out, s) => {
+    // one curve through both halves, walked outward from its middle: the central incisors touch at the midline and the sides mirror
+    const c = new THREE.CatmullRomCurve3([...pts.slice(1).reverse().map(([x, z]) => V(-x, y, z)), ...pts.map(([x, z]) => V(x, y, z))]), fit = c.getLength() / (2 * tot / 1000);
     for (const sg of [1, -1]) {
-      const c = new THREE.CatmullRomCurve3(pts.map(([x, z]) => V(sg * x, y, z))), fit = c.getLength() / (tot / 1000);
       let acc = 0;
       W.forEach((w, k) => {
-        const t = (acc + w / 2) / tot, p = c.getPointAt(t), tg = c.getTangentAt(t), r = w / 2000 * fit * 0.98; acc += w;
+        const t = 0.5 + sg * (acc + w / 2) / tot / 2, p = c.getPointAt(t), tg = c.getTangentAt(t), r = w / 2000 * fit * 0.98; acc += w;
         const g = tooth(k, r, 0.0064 * s, s > 0.97 ? 1 : -1);
         g.rotateY(Math.atan2(-tg.z, tg.x)); g.translate(P0.x + p.x, P0.y + p.y, P0.z + p.z); out.push(g);
       });
     }
   };
-  arch([[0.002, 0.079], [0.012, 0.0745], [0.021, 0.061], [0.026, 0.044], [0.028, 0.025]], 0.0082, teeth, 1);
-  arch([[0.002, 0.0735], [0.013, 0.069], [0.0235, 0.056], [0.0295, 0.04], [0.032, 0.022]], -0.0042, lteeth, 0.95);
+  arch([[0, 0.079], [0.012, 0.0745], [0.021, 0.061], [0.026, 0.044], [0.028, 0.025]], 0.0082, teeth, 1);
+  arch([[0, 0.0735], [0.013, 0.069], [0.0235, 0.056], [0.0295, 0.04], [0.032, 0.022]], -0.0042, lteeth, 0.95);
   attachMesh(hF, merge(teeth), st, 'tooth');
   attachMesh(hF, merge(lteeth), md, 'tooth');
 }
