@@ -116,13 +116,23 @@ function sdfRun(jobs) {   // mesh jobs on a worker pool; resolves when each is m
   });
 }
 const LL_TARS = [['navicular', [0.068, 0.05, 0.047], [0.009, 0.012, 0.008]], ['cuboid', [0.1, 0.032, 0.035], [0.012, 0.012, 0.014]], ['cunMed', [0.06, 0.04, 0.068], [0.008, 0.014, 0.012]], ['cunInt', [0.071, 0.044, 0.066], [0.007, 0.01, 0.01]], ['cunLat', [0.082, 0.04, 0.064], [0.007, 0.011, 0.011]]];   // tarsals (left side): centre, half-size
+// mandible body: a curved sheet between the rounded lower border (L) and the alveolar ridge under the lower teeth (U)
+const MAND_L = [0, -0.0305, 0.0775, 0.015, -0.03, 0.0725, 0.027, -0.0285, 0.058, 0.036, -0.026, 0.037, 0.0425, -0.0215, 0.012, 0.0475, -0.0155, -0.009, 0.0495, -0.013, -0.0145];
+const MAND_U = [0, -0.0115, 0.0745, 0.0135, -0.0115, 0.0695, 0.0238, -0.011, 0.0565, 0.0298, -0.0105, 0.0405, 0.032, -0.01, 0.024, 0.0345, -0.009, 0.008, 0.04, -0.007, -0.002];
+const MAND_BODY = (() => {
+  const P = (A, i) => V(A[i * 3], A[i * 3 + 1], A[i * 3 + 2]), T = [];
+  for (let i = 0; i < 6; i++) T.push([P(MAND_L, i), P(MAND_L, i + 1), P(MAND_U, i + 1)], [P(MAND_L, i), P(MAND_U, i + 1), P(MAND_U, i)]);
+  return triSet(T);
+})();
+const chainOf = (A, r) => A.flatMap((v, i) => (i % 3 === 2 ? [v, r] : [v]));
+const MAND_LC = chainOf(MAND_L, 0.0058), MAND_UC = chainOf(MAND_U, 0.0042);
 // collect every mesh the build will ask for (same arguments as the calls in 2.7 and 2.12: a mismatch only costs time, and warns)
 SDF_COLLECT = [];
 for (const b of Object.values(llBuilders())) b();
 for (const sd of SIDES) for (const [, c, r] of LL_TARS) tarsalGeo(V(c[0] * sd.s, c[1], c[2]), r);
 headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
-headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022));
-headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.108, 0.196, 0.003), headAxis(-0.126, 0.136, 0.003));
+headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022), { MAND_BODY, MAND_LC, MAND_UC });
+headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.075, 0.193, 0.003), headAxis(-0.126, 0.136, 0.003));
 const SDF_READY = sdfRun(SDF_COLLECT);
 SDF_COLLECT = null;
 
@@ -1201,16 +1211,6 @@ function headSkinField(x, y, z) {
   return d;
 }
 
-// mandible body: a curved sheet between the rounded lower border (L) and the alveolar ridge under the lower teeth (U)
-const MAND_L = [0, -0.0305, 0.0775, 0.015, -0.03, 0.0725, 0.027, -0.0285, 0.058, 0.036, -0.026, 0.037, 0.0425, -0.0215, 0.012, 0.0475, -0.0155, -0.009, 0.0495, -0.013, -0.0145];
-const MAND_U = [0, -0.0115, 0.0745, 0.0135, -0.0115, 0.0695, 0.0238, -0.011, 0.0565, 0.0298, -0.0105, 0.0405, 0.032, -0.01, 0.024, 0.0345, -0.009, 0.008, 0.04, -0.007, -0.002];
-const MAND_BODY = (() => {
-  const P = (A, i) => V(A[i * 3], A[i * 3 + 1], A[i * 3 + 2]), T = [];
-  for (let i = 0; i < 6; i++) T.push([P(MAND_L, i), P(MAND_L, i + 1), P(MAND_U, i + 1)], [P(MAND_L, i), P(MAND_U, i + 1), P(MAND_U, i)]);
-  return triSet(T);
-})();
-const chainOf = (A, r) => A.flatMap((v, i) => (i % 3 === 2 ? [v, r] : [v]));
-const MAND_LC = chainOf(MAND_L, 0.0058), MAND_UC = chainOf(MAND_U, 0.0042);
 function headMandibleField(x, y, z) {
   const ax = Math.abs(x);
   let d = sheetDist(ax, y, z, MAND_BODY) - 0.0042;                                             // body
@@ -1234,7 +1234,7 @@ function headMandibleField(x, y, z) {
   const sk = headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
   attachMesh(hF, sk.translate(P0.x, P0.y, P0.z), st, 'bone');
   const md = boneStruct('mandible', 'mandible', BONES.mandible, 'head', 'C');
-  const mg = headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022));
+  const mg = headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022), { MAND_BODY, MAND_LC, MAND_UC });
   attachMesh(hF, mg.translate(P0.x, P0.y, P0.z), md, 'bone');
   // teeth: 7 a side per arch, spaced by crown width (incisors to molars, mm) along the alveolar curves
   const W = [8.5, 6.5, 7.5, 7, 6.5, 10, 9], tot = W.reduce((x, y) => x + y), teeth = [], lteeth = [];
