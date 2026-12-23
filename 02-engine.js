@@ -8,6 +8,22 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 1000) / 1000; };
 
+// ─── 2.0a Real bones ──────────────────────────────────────────────────────
+// 00-bones.js holds scanned bone shapes in the space of the joint frame each one hangs from (made by tools/bones). They take
+// the place of the modelled ones in attachMesh(); right-side bones are mirrored for the left through a stored matrix.
+const REAL_BYTES = await new Response(new Blob([Uint8Array.from(atob(REAL_DATA), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+function realBone(key) {   // BufferGeometry in frame space, or null when this part has no scanned shape
+  const h = REAL_HEAD[key]; if (!h) return null;
+  const r = h.of ? REAL_HEAD[h.of] : h, n = r.nv, d = new Uint16Array(REAL_BYTES, r.o, n * 3), P = new Float32Array(n * 3);
+  for (let c = 0; c < 3; c++) for (let i = 0, a = 0; i < n; i++) { a = (a + d[c * n + i]) & 65535; P[i * 3 + c] = r.b[c] + a * r.s; }   // stored as differences
+  const at = r.o + Math.ceil(n * 6 / 4) * 4, e = r.w ? new Int32Array(REAL_BYTES, at, r.ni) : new Int16Array(REAL_BYTES, at, r.ni), I = new Uint32Array(r.ni);
+  for (let i = 0, a = 0; i < r.ni; i++) I[i] = a += e[i];
+  if (h.of) for (let i = 0; i < r.ni; i += 3) { const t = I[i]; I[i] = I[i + 1]; I[i + 1] = t; }   // a mirror image turns every triangle inside out
+  const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(new THREE.BufferAttribute(I, 1));
+  if (h.of) geo.applyMatrix4(new THREE.Matrix4().fromArray(h.m));
+  geo.computeVertexNormals(); return geo;
+}
+
 // ─── 2.0 Distance-field meshes: cache and worker jobs ─────────────────────
 // The SDF bones and the head skin are meshed by surface nets (meshField, 2.7). headSurface() hands out the meshes by a key
 // made of the field's source, grid and closure data. After the first visit they come out of IndexedDB (build.mjs stamps
@@ -42,6 +58,7 @@ function sdfGeo(P, I, Nm) {
 // env: the closure variables a field reads (plain data; vectors arrive in the worker as {x, y, z}), passed by name
 let SDF_COLLECT = null;
 function headSurface(f, X, Y, Z, env) {
+  if (f !== headSkinField) return SDF_COLLECT ? null : new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setIndex([0, 1, 2]);   // a bone: realBone() supplies its shape
   const key = sdfKey(f, X, Y, Z, env);
   if (SDF_COLLECT) { SDF_COLLECT.push({ key, f, X, Y, Z, env: env || {} }); return null; }
   let c = SDF_CACHE.map[key] || SDF_CACHE.fresh[key];
@@ -642,7 +659,8 @@ function matFor(st, key) {
 }
 function attachMesh(frame, geo, st, key, extra = {}) {
   frame.updateMatrixWorld(true);
-  geo.applyMatrix4(frame.matrixWorld.clone().invert());
+  const real = key === 'bone' ? realBone(st.id) : key === 'tooth' ? realBone(st.id + '#teeth') : null;
+  if (real) geo = real; else geo.applyMatrix4(frame.matrixWorld.clone().invert());
   geo.computeBoundingSphere(); geo.computeBoundingBox();
   const m = new THREE.Mesh(geo, matFor(st, key));
   m.userData.sid = st.id; m.userData.region = extra.region || st.region;
@@ -833,7 +851,7 @@ function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an
       if (Cv && id !== 'C7' && id !== 'C2') gs.push(sp(-0.0034), sp(0.0034)); else gs.push(sp(0));
       if (id === 'C2') gs.push(cyl(V(0, hd + hb, 0.002), V(0, hd + hb + 0.016, 0.003), 0.0055, 0.004, 10));
     }
-    const vm = new THREE.Mesh(merge(gs), matFor(st, 'bone'));
+    const vm = new THREE.Mesh(realBone(st.id) || merge(gs), matFor(st, 'bone'));
     vm.userData.sid = st.id; vm.userData.region = region; pv.add(vm);
     // disc: a lens (annulus bulging at the rim), as wide as the body
     const dp = []; for (let j = 0; j <= 6; j++) { const u = j / 6; dp.push(new THREE.Vector2(j === 0 || j === 6 ? 0.0001 : 0.93 + 0.07 * Math.sin(Math.PI * u), 0.0003 + u * (hd - 0.0006))); }
