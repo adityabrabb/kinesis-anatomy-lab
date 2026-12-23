@@ -8,6 +8,124 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 1000) / 1000; };
 
+// ─── 2.0 Distance-field meshes: cache and worker jobs ─────────────────────
+// The SDF bones and the head skin are meshed by surface nets (meshField, 2.7). headSurface() hands out the meshes by a key
+// made of the field's source, grid and closure data. After the first visit they come out of IndexedDB (build.mjs stamps
+// SDF_BUILD with a hash of the script); on a first visit the meshing starts here, spread over Web Workers, so it runs
+// while the rig is built, and the boot waits for it just before the pelvis (SDF_READY). Without Workers or IndexedDB the
+// same code meshes on the main thread when a mesh is asked for, with the same result.
+const SDF_BUILD = '@@BUILD@@';
+const SDF_CACHE = await (async () => {
+  try {
+    const db = await new Promise((res, rej) => { const r = indexedDB.open('kinesis-mesh', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    const got = await new Promise((res, rej) => { const q = db.transaction('m').objectStore('m').get(SDF_BUILD); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); });
+    return { db, map: got && !Array.isArray(got) ? got : {}, fresh: {}, done: {}, pool: false };
+  } catch { return { db: null, map: {}, fresh: {}, done: {}, pool: false }; }
+})();
+function sdfCacheSave() {
+  try { const t = SDF_CACHE.db.transaction('m', 'readwrite').objectStore('m'); t.clear(); t.put(Object.assign({}, SDF_CACHE.map, SDF_CACHE.fresh), SDF_BUILD); } catch { /* storage blocked: mesh again next time */ }
+}
+function sdfKey(f, X, Y, Z, env) {   // 53-bit hash (cyrb53) of everything that decides the mesh
+  const s = f.toString() + JSON.stringify([X, Y, Z, env || null]);
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(36) + '.' + (h1 >>> 0).toString(36);
+}
+function sdfGeo(P, I, Nm) {
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(P, 3)); geo.setIndex(new THREE.BufferAttribute(I, 1));
+  if (Nm) geo.setAttribute('normal', new THREE.BufferAttribute(Nm, 3)); else geo.computeVertexNormals();
+  return geo;
+}
+// env: the closure variables a field reads (plain data; vectors arrive in the worker as {x, y, z}), passed by name
+let SDF_COLLECT = null;
+function headSurface(f, X, Y, Z, env) {
+  const key = sdfKey(f, X, Y, Z, env);
+  if (SDF_COLLECT) { SDF_COLLECT.push({ key, f, X, Y, Z, env: env || {} }); return null; }
+  let c = SDF_CACHE.map[key] || SDF_CACHE.fresh[key];
+  if (!c) {
+    const w = SDF_CACHE.done[key];
+    if (!w && SDF_CACHE.pool) console.warn('kinesis: an SDF mesh missed the worker prefetch (2.0) and was meshed on the main thread');
+    const geo = w ? sdfGeo(w.P, w.I) : meshField(f, X, Y, Z);
+    c = SDF_CACHE.fresh[key] = { p: geo.attributes.position.array, n: geo.attributes.normal.array, i: geo.index.array };
+    delete SDF_CACHE.done[key];
+    if (SDF_CACHE.db && Object.keys(SDF_CACHE.fresh).length === 1) setTimeout(sdfCacheSave, 4000);
+  }
+  return sdfGeo(c.p.slice(), c.i.slice(), c.n.slice());   // copies: callers translate their geometry in place
+}
+// helper functions and constants a field uses, found by name in this module and sent to the worker as source
+const sdfLookup = sdfName => eval(sdfName);
+const SDF_DEPS = new Map();
+function sdfDeps(src, skip) {
+  const seen = new Set(skip), out = [];
+  const num = v => (Object.is(v, -0) ? '-0' : String(v));
+  const visit = s => {
+    for (const [id] of s.matchAll(/(?<![\w$.])[A-Za-z_$][\w$]*/g)) {
+      if (seen.has(id) || id === 'true' || id === 'false') continue; seen.add(id);
+      let v; try { v = sdfLookup(id); } catch { continue; }
+      if (v === undefined || (id in globalThis && Object.is(globalThis[id], v))) continue;
+      if (typeof v === 'function') {
+        const t = Function.prototype.toString.call(v);
+        if (/^class\b|\[native code\]\s*\}$/.test(t)) continue;
+        out.push(/^function\b/.test(t) ? t : `const ${id} = ${t};`); visit(t);
+      } else if (typeof v === 'number') out.push(`const ${id} = ${num(v)};`);
+      else if (typeof v === 'string' || typeof v === 'boolean') out.push(`const ${id} = ${JSON.stringify(v)};`);
+      else if (Array.isArray(v) && v.every(x => typeof x === 'number')) out.push(`const ${id} = [${v.map(num).join(', ')}];`);
+    }
+  };
+  visit('meshFieldCore ' + src);
+  return out.join('\n');
+}
+function sdfRun(jobs) {   // mesh jobs on a worker pool; resolves when each is meshed or given up (then it is meshed on demand)
+  const todo = jobs.filter(j => !SDF_CACHE.map[j.key]).sort((a, b) => b.X.length * b.Y.length * b.Z.length - a.X.length * a.Y.length * a.Z.length);
+  if (!todo.length || typeof Worker === 'undefined' || typeof Blob === 'undefined') return Promise.resolve();
+  return new Promise(resolve => {
+    const shell = `onmessage = e => { const d = e.data; try { const [mesh, f] = new Function(...d.keys, d.code)(...d.vals); const r = mesh(f, d.X, d.Y, d.Z);
+      postMessage({ key: d.key, P: r.P, I: r.I }, [r.P.buffer, r.I.buffer]); } catch (err) { postMessage({ key: d.key, err: String(err && err.stack || err) }); } }; postMessage(0);`;
+    const n = Math.min(todo.length, Math.max(1, (navigator.hardwareConcurrency || 4) - 1), 8), live = new Set();
+    let url = null, left = todo.length, timer = 0;
+    const finish = () => { clearTimeout(timer); for (const w of live) w.terminate(); live.clear(); if (url) URL.revokeObjectURL(url); resolve(); };
+    const next = w => {
+      const j = todo.shift();
+      if (!j) { w.terminate(); live.delete(w); if (!live.size) finish(); return; }
+      w.job = j;
+      try {
+        const src = j.f.toString(), dk = src + '|' + Object.keys(j.env);
+        if (!SDF_DEPS.has(dk)) SDF_DEPS.set(dk, sdfDeps(src, Object.keys(j.env)));
+        const code = `'use strict';\n${SDF_DEPS.get(dk)}\nreturn [meshFieldCore, (${src})];`;
+        w.postMessage({ key: j.key, code, keys: Object.keys(j.env), vals: Object.values(j.env), X: j.X, Y: j.Y, Z: j.Z });
+      } catch (err) { console.warn('kinesis: SDF worker job not sent', err); w.job = null; if (--left === 0) finish(); else next(w); }
+    };
+    try {
+      url = URL.createObjectURL(new Blob([shell], { type: 'text/javascript' }));
+      for (let i = 0; i < n; i++) {
+        const w = new Worker(url); live.add(w);
+        w.onmessage = e => {
+          const d = e.data;
+          if (d === 0) { SDF_CACHE.pool = true; next(w); return; }
+          if (d.err) console.warn('kinesis: SDF worker failed, meshing on the main thread instead:', d.err.slice(0, 300));
+          else SDF_CACHE.done[d.key] = d;
+          w.job = null; if (--left === 0) finish(); else next(w);
+        };
+        w.onerror = e => { e.preventDefault(); w.terminate(); live.delete(w); if (w.job) { w.job = null; left--; } if (!left || !live.size) finish(); };
+      }
+    } catch { finish(); return; }
+    timer = setTimeout(() => { if (!SDF_CACHE.pool) finish(); }, 3000);   // no worker came up: mesh on the main thread
+  });
+}
+const LL_TARS = [['navicular', [0.068, 0.05, 0.047], [0.009, 0.012, 0.008]], ['cuboid', [0.1, 0.032, 0.035], [0.012, 0.012, 0.014]], ['cunMed', [0.06, 0.04, 0.068], [0.008, 0.014, 0.012]], ['cunInt', [0.071, 0.044, 0.066], [0.007, 0.01, 0.01]], ['cunLat', [0.082, 0.04, 0.064], [0.007, 0.011, 0.011]]];   // tarsals (left side): centre, half-size
+// collect every mesh the build will ask for (same arguments as the calls in 2.7 and 2.12: a mismatch only costs time, and warns)
+SDF_COLLECT = [];
+for (const b of Object.values(llBuilders())) b();
+for (const sd of SIDES) for (const [, c, r] of LL_TARS) tarsalGeo(V(c[0] * sd.s, c[1], c[2]), r);
+headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
+headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022));
+headSurface(headSkinField, headAxis(-0.096, 0.096, 0.003), headAxis(-0.108, 0.196, 0.003), headAxis(-0.126, 0.136, 0.003));
+const SDF_READY = sdfRun(SDF_COLLECT);
+SDF_COLLECT = null;
+
 // ─── 2.1 Renderer, scene, camera, controls ────────────────────────────────
 const canvas = document.getElementById('gl');
 const viewportEl = document.getElementById('viewport');
@@ -669,34 +787,6 @@ function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an
   }
 }
 
-// ── distance-field mesh cache: the meshes are the same for every load of a build, so after the first visit
-// they come out of IndexedDB instead of being re-meshed (build.mjs stamps SDF_BUILD with a hash of the script)
-const SDF_BUILD = '@@BUILD@@';
-const SDF_CACHE = await (async () => {
-  try {
-    const db = await new Promise((res, rej) => { const r = indexedDB.open('kinesis-mesh', 1); r.onupgradeneeded = () => r.result.createObjectStore('m'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
-    const list = await new Promise((res, rej) => { const q = db.transaction('m').objectStore('m').get(SDF_BUILD); q.onsuccess = () => res(q.result || null); q.onerror = () => rej(q.error); });
-    return { db, list, fresh: [], n: 0 };
-  } catch { return { db: null, list: null, fresh: [], n: 0 }; }
-})();
-function sdfCacheSave() {
-  try { const t = SDF_CACHE.db.transaction('m', 'readwrite').objectStore('m'); t.clear(); t.put(SDF_CACHE.fresh, SDF_BUILD); } catch { /* storage blocked: mesh again next time */ }
-}
-function headSurface(f, X, Y, Z) {
-  const n = SDF_CACHE.n++, c = SDF_CACHE.list && SDF_CACHE.list[n];
-  if (c) {
-    const geo = new THREE.BufferGeometry();
-    geo.setAttribute('position', new THREE.BufferAttribute(c.p, 3)); geo.setAttribute('normal', new THREE.BufferAttribute(c.n, 3)); geo.setIndex(new THREE.BufferAttribute(c.i, 1));
-    return geo;
-  }
-  const geo = meshField(f, X, Y, Z);
-  if (SDF_CACHE.db && !SDF_CACHE.list) {
-    SDF_CACHE.fresh[n] = { p: geo.attributes.position.array.slice(), n: geo.attributes.normal.array.slice(), i: Uint32Array.from(geo.index.array) };
-    if (n === 0) setTimeout(sdfCacheSave, 4000);
-  }
-  return geo;
-}
-
 // ── pelvis and lower-limb bones as distance fields (world metres, left side +x; the right side is the mirror image)
 // Built on the joint centres the rig already uses (hip H, knee K), so the mechanics are unchanged.
 function triSet(list) {   // precompute triangles [a, b, c] for sheetDist
@@ -724,7 +814,7 @@ function roundBox(x, y, z, cx, cy, cz, bx, by, bz, r) {
 }
 function tarsalGeo(c, r) {   // a small tarsal as a rounded block
   const m = Math.min(...r) * 0.6, e = 0.003;
-  return headSurface((x, y, z) => roundBox(x, y, z, c.x, c.y, c.z, r[0], r[1], r[2], m), headAxis(c.x - r[0] - e, c.x + r[0] + e, 0.0011), headAxis(c.y - r[1] - e, c.y + r[1] + e, 0.0011), headAxis(c.z - r[2] - e, c.z + r[2] + e, 0.0011));
+  return headSurface((x, y, z) => roundBox(x, y, z, c.x, c.y, c.z, r[0], r[1], r[2], m), headAxis(c.x - r[0] - e, c.x + r[0] + e, 0.0011), headAxis(c.y - r[1] - e, c.y + r[1] + e, 0.0011), headAxis(c.z - r[2] - e, c.z + r[2] + e, 0.0011), { c, r, m });
 }
 function mirrorGeo(g) {   // left-side geometry to the right side
   const m = g.clone(); m.scale(-1, 1, 1);
@@ -736,7 +826,9 @@ function llGeo(name, s) {
   if (!LL_GEO[name]) LL_GEO[name] = LL_BUILD[name]();
   return s > 0 ? LL_GEO[name].clone() : mirrorGeo(LL_GEO[name]);
 }
-const LL_BUILD = {
+// a function, so 2.0 can collect these meshing jobs at the top; the last headSurface argument names the closure variables the field reads
+const LL_BUILD = llBuilders();
+function llBuilders() { return {
   hipBone() {
     const H = V(0.085, 0.92, 0.01), cupN = V(0.8, -0.35, 0.45).normalize();
     const crest = new THREE.CatmullRomCurve3([V(0.122, 1.02, 0.068), V(0.148, 1.052, 0.022), V(0.149, 1.064, -0.028), V(0.105, 1.056, -0.064), V(0.05, 1.03, -0.074)]);
@@ -762,7 +854,7 @@ const LL_BUILD = {
       d = headSmax(d, -(Math.hypot(x - H.x, y - H.y, z - H.z) - 0.0262), 0.003);               // socket for the femoral head
       return d;
     };
-    return headSurface(f, headAxis(0.0, 0.17, 0.0025), headAxis(0.83, 1.08, 0.0025), headAxis(-0.095, 0.095, 0.0025));
+    return headSurface(f, headAxis(0.0, 0.17, 0.0025), headAxis(0.83, 1.08, 0.0025), headAxis(-0.095, 0.095, 0.0025), { hub, T, C, ac, H });
   },
   sacrum() {
     const rows = [0, 1, 2, 3, 4].map(k => ({ y: 1.0 - k * 0.018, z: -0.056 - k * 0.007 - 0.0016 * k * k, w: 0.05 - k * 0.0085 }));
@@ -785,7 +877,7 @@ const LL_BUILD = {
       }
       return d;
     };
-    return headSurface(f, headAxis(-0.075, 0.075, 0.0022), headAxis(0.9, 1.022, 0.0022), headAxis(-0.13, -0.025, 0.0022));
+    return headSurface(f, headAxis(-0.075, 0.075, 0.0022), headAxis(0.9, 1.022, 0.0022), headAxis(-0.13, -0.025, 0.0022), { T });
   },
   femur() {
     const f = (x, y, z) => {
@@ -845,7 +937,8 @@ const LL_BUILD = {
     };
     return headSurface(f, headAxis(0.04, 0.14, 0.0025), headAxis(0.055, 0.49, 0.0025), headAxis(-0.04, 0.05, 0.0025));
   },
-};
+}; }
+await SDF_READY;   // the worker meshing started in 2.0
 
 // sacrum, coccyx, hip bones
 {
@@ -902,8 +995,9 @@ function headPoly(py, pz, P) {   // 2D polygon distance, P = [z0, y0, z1, y1, ..
   return s * Math.sqrt(d);
 }
 function headAxis(lo, hi, st) { const n = Math.max(2, Math.round((hi - lo) / st)), a = []; for (let i = 0; i <= n; i++) a.push(lo + (hi - lo) * i / n); return a; }
-// surface nets on a rectilinear grid: one vertex per cell the surface crosses, pulled onto the field, normals from its gradient
-function meshField(f, X, Y, Z) {
+// surface nets on a rectilinear grid: one vertex per cell the surface crosses, pulled onto the field, normals from its gradient.
+// Plain JS (no THREE, no outside state) so 2.0 can run it in a worker: returns positions P and triangle indices I.
+function meshFieldCore(f, X, Y, Z) {
   const nx = X.length, ny = Y.length, nz = Z.length, F = new Float32Array(nx * ny * nz), nI = nx - 1, nJ = ny - 1;
   // narrow band: sample a grid 2x coarser first and skip blocks whose corners all sit well clear of the surface
   const C = 2, coarse = n => { const r = []; for (let i = 0; i < n; i += C) r.push(i); if (r[r.length - 1] !== n - 1) r.push(n - 1); return r; };
@@ -919,28 +1013,44 @@ function meshField(f, X, Y, Z) {
       if (far) F[q] = fill; else { F[q] = f(X[i], Y[j], Z[k]); done[q] = 1; }
     }
   }
-  const cell = new Int32Array(nI * nJ * (nz - 1)).fill(-1), P = [], v = new Float32Array(8);
-  const E = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < nJ; j++) for (let i = 0; i < nI; i++) {
-    let m = 0;
-    for (let c = 0; c < 8; c++) { v[c] = F[((k + (c >> 2)) * ny + j + ((c >> 1) & 1)) * nx + i + (c & 1)]; if (v[c] < 0) m++; }
-    if (m === 0 || m === 8) continue;
-    let sx = 0, sy = 0, sz = 0, n = 0;
-    for (const [a, b] of E) {
-      if ((v[a] < 0) === (v[b] < 0)) continue;
-      const t = v[a] / (v[a] - v[b]), xa = X[i + (a & 1)], ya = Y[j + ((a >> 1) & 1)], za = Z[k + (a >> 2)], xb = X[i + (b & 1)], yb = Y[j + ((b >> 1) & 1)], zb = Z[k + (b >> 2)];
-      sx += xa + (xb - xa) * t; sy += ya + (yb - ya) * t; sz += za + (zb - za) * t; n++;
+  // one vertex per mixed cell; S holds the inside bits, col the per-column count of a 2x2 row bundle, so a cell is 2 sums
+  const S = new Uint8Array(F.length); for (let q = 0; q < F.length; q++) S[q] = F[q] < 0 ? 1 : 0;
+  const cell = new Int32Array(nI * nJ * (nz - 1)).fill(-1), v = new Float32Array(8), col = new Uint8Array(nx);
+  let P = new Float64Array(3 * 4096), np = 0;
+  const E = [0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7];
+  for (let k = 0; k < nz - 1; k++) for (let j = 0; j < nJ; j++) {
+    const r0 = (k * ny + j) * nx, r1 = r0 + nx, r2 = r0 + ny * nx, r3 = r2 + nx;
+    for (let i = 0; i < nx; i++) col[i] = S[r0 + i] + S[r1 + i] + S[r2 + i] + S[r3 + i];
+    for (let i = 0; i < nI; i++) {
+      const m = col[i] + col[i + 1];
+      if (m === 0 || m === 8) continue;
+      for (let c = 0; c < 8; c++) v[c] = F[((k + (c >> 2)) * ny + j + ((c >> 1) & 1)) * nx + i + (c & 1)];
+      let sx = 0, sy = 0, sz = 0, n = 0;
+      for (let o = 0; o < 24; o += 2) {
+        const a = E[o], b = E[o + 1];
+        if ((v[a] < 0) === (v[b] < 0)) continue;
+        const t = v[a] / (v[a] - v[b]), xa = X[i + (a & 1)], ya = Y[j + ((a >> 1) & 1)], za = Z[k + (a >> 2)], xb = X[i + (b & 1)], yb = Y[j + ((b >> 1) & 1)], zb = Z[k + (b >> 2)];
+        sx += xa + (xb - xa) * t; sy += ya + (yb - ya) * t; sz += za + (zb - za) * t; n++;
+      }
+      if (np + 3 > P.length) { const g = new Float64Array(P.length * 2); g.set(P); P = g; }
+      cell[(k * nJ + j) * nI + i] = np / 3; P[np++] = sx / n; P[np++] = sy / n; P[np++] = sz / n;
     }
-    cell[(k * nJ + j) * nI + i] = P.length / 3; P.push(sx / n, sy / n, sz / n);
   }
-  const idx = [], ci = (i, j, k) => cell[(k * nJ + j) * nI + i];
-  const quad = (a, b, c, d, flip) => { if (a < 0 || b < 0 || c < 0 || d < 0) return; if (flip) idx.push(a, c, b, a, d, c); else idx.push(a, b, c, a, c, d); };
+  let idx = new Uint32Array(2 * np + 64), ni = 0;
+  const ci = (i, j, k) => cell[(k * nJ + j) * nI + i];
+  const quad = (a, b, c, d, flip) => {
+    if (a < 0 || b < 0 || c < 0 || d < 0) return;
+    if (ni + 6 > idx.length) { const g = new Uint32Array(idx.length * 2); g.set(idx); idx = g; }
+    if (flip) { idx[ni] = a; idx[ni + 1] = c; idx[ni + 2] = b; idx[ni + 3] = a; idx[ni + 4] = d; idx[ni + 5] = c; } else { idx[ni] = a; idx[ni + 1] = b; idx[ni + 2] = c; idx[ni + 3] = a; idx[ni + 4] = c; idx[ni + 5] = d; }
+    ni += 6;
+  };
   for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
-    const s0 = F[(k * ny + j) * nx + i] < 0;
-    if (s0 !== (F[(k * ny + j) * nx + i + 1] < 0)) quad(ci(i, j - 1, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i, j - 1, k), !s0);
-    if (s0 !== (F[(k * ny + j + 1) * nx + i] < 0)) quad(ci(i - 1, j, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i - 1, j, k), !s0);
-    if (s0 !== (F[((k + 1) * ny + j) * nx + i] < 0)) quad(ci(i - 1, j - 1, k), ci(i, j - 1, k), ci(i, j, k), ci(i - 1, j, k), !s0);
+    const q = (k * ny + j) * nx + i, s0 = S[q];
+    if (s0 !== S[q + 1]) quad(ci(i, j - 1, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i, j - 1, k), !s0);
+    if (s0 !== S[q + nx]) quad(ci(i - 1, j, k - 1), ci(i, j, k - 1), ci(i, j, k), ci(i - 1, j, k), !s0);
+    if (s0 !== S[q + nx * ny]) quad(ci(i - 1, j - 1, k), ci(i, j - 1, k), ci(i, j, k), ci(i - 1, j, k), !s0);
   }
+  P = P.subarray(0, np); idx = idx.subarray(0, ni);
   const e = 0.0005, N = new Float32Array(P.length);
   for (let q = 0; q < P.length; q += 3) {
     let x = P[q], y = P[q + 1], z = P[q + 2];
@@ -957,26 +1067,34 @@ function meshField(f, X, Y, Z) {
     const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
     if (nx * (N[a] + N[b] + N[c]) + ny * (N[a + 1] + N[b + 1] + N[c + 1]) + nz * (N[a + 2] + N[b + 2] + N[c + 2]) < 0) { const s = idx[t + 1]; idx[t + 1] = idx[t + 2]; idx[t + 2] = s; }
   }
-  const nb = Array.from({ length: P.length / 3 }, () => new Set());   // Taubin smoothing: irons out grid ripple without shrinking
-  for (let t = 0; t < idx.length; t += 3) for (let a = 0; a < 3; a++) { nb[idx[t + a]].add(idx[t + (a + 1) % 3]); nb[idx[t + a]].add(idx[t + (a + 2) % 3]); }
+  // Taubin smoothing: irons out grid ripple without shrinking. Neighbour lists in flat arrays, in first-seen order.
+  const nv = P.length / 3, off = new Uint32Array(nv + 1), deg = new Uint8Array(nv);
+  for (let t = 0; t < idx.length; t++) off[idx[t] + 1] += 2;
+  for (let q = 0; q < nv; q++) off[q + 1] += off[q];
+  const nb = new Uint32Array(off[nv]);
+  for (let t = 0; t < idx.length; t += 3) for (let a = 0; a < 3; a++) {
+    const q = idx[t + a], o = off[q];
+    for (let s = 1; s < 3; s++) {
+      const r = idx[t + (a + s) % 3]; let h = 0;
+      while (h < deg[q] && nb[o + h] !== r) h++;
+      if (h === deg[q]) nb[o + deg[q]++] = r;
+    }
+  }
   const Q = new Float32Array(P.length);
   for (let it = 0; it < 6; it++) {
     const lam = it % 2 ? -0.53 : 0.5;
-    for (let q = 0; q < nb.length; q++) {
-      let sx = 0, sy = 0, sz = 0; const n = nb[q].size;
-      for (const r of nb[q]) { sx += P[r * 3]; sy += P[r * 3 + 1]; sz += P[r * 3 + 2]; }
+    for (let q = 0; q < nv; q++) {
+      let sx = 0, sy = 0, sz = 0; const n = deg[q];
+      for (let h = off[q]; h < off[q] + n; h++) { const r = nb[h]; sx += P[r * 3]; sy += P[r * 3 + 1]; sz += P[r * 3 + 2]; }
       Q[q * 3] = n ? P[q * 3] + lam * (sx / n - P[q * 3]) : P[q * 3];
       Q[q * 3 + 1] = n ? P[q * 3 + 1] + lam * (sy / n - P[q * 3 + 1]) : P[q * 3 + 1];
       Q[q * 3 + 2] = n ? P[q * 3 + 2] + lam * (sz / n - P[q * 3 + 2]) : P[q * 3 + 2];
     }
     for (let q = 0; q < P.length; q++) P[q] = Q[q];
   }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P), 3));
-  geo.setIndex(idx);
-  geo.computeVertexNormals();
-  return geo;
+  return { P: new Float32Array(P), I: idx.slice() };
 }
+function meshField(f, X, Y, Z) { const r = meshFieldCore(f, X, Y, Z); return sdfGeo(r.P, r.I); }
 
 // ── skull: neurocranium + face (fields in AO-local metres)
 function headSkullField(x, y, z) {
@@ -1438,7 +1556,7 @@ for (const sd of SIDES) {
   attachMesh(F.foot, llGeo('talus', s), ta, 'bone');
   const ca = boneStruct(`calcaneus.${k}`, 'calcaneus', BONES.calcaneus, ll, k);
   attachMesh(F.foot2, llGeo('calcaneus', s), ca, 'bone');
-  const TARS = [['navicular', X(0.068, 0.05, 0.047), [0.009, 0.012, 0.008]], ['cuboid', X(0.1, 0.032, 0.035), [0.012, 0.012, 0.014]], ['cunMed', X(0.06, 0.04, 0.068), [0.008, 0.014, 0.012]], ['cunInt', X(0.071, 0.044, 0.066), [0.007, 0.01, 0.01]], ['cunLat', X(0.082, 0.04, 0.064), [0.007, 0.011, 0.011]]];
+  const TARS = LL_TARS.map(([tid, c, r]) => [tid, X(...c), r]);
   for (const [tid, c, r] of TARS) {
     const st = boneStruct(`${tid}.${k}`, 'tarsal', { name: TARSAL_INFO[tid], latin: 'Os tarsi', type: 'Short bone · tarsal', plain: 'One of the 7 tarsal bones that form the back half of the foot and its arches.',
       landmarks: 'Articular facets for its neighbours.', joints: 'Intertarsal and tarsometatarsal joints.', clinical: tid === 'navicular' ? 'Stress fractures of the navicular occur in sprinters and are easily missed.' : 'The tarsometatarsal (Lisfranc) joint line can be disrupted in a twisting fall.',
