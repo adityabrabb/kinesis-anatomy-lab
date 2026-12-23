@@ -65,7 +65,7 @@ function applyPose() {
   body.updateMatrixWorld(true);
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
-function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; }
+function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; blendSkin(); }
 function dofAxisWorld(pv, k) {
   const q = pv.parent.getWorldQuaternion(new THREE.Quaternion()).multiply(pv.userData.base);
   for (const d of pv.userData.dofQ) { if (d.k === k) return V(d.axis[0], d.axis[1], d.axis[2]).normalize().applyQuaternion(q); q.multiply(d.q); }

@@ -571,6 +571,7 @@ class Sweep {
     }
     const girth = this.geometry.userData.wrap ? 1 : GIRTH[this.struct?.kind] ?? 1;   // a wrapped skin takes its build from the fat layer
     sweepFill(this.geometry, curveThrough(this._pts), this.S, this.R, this.profileFn, refAt, this.hollow, girth);
+    this.filled = true;   // freshly drawn: blendSkin has to melt its joins again
     return true;
   }
 }
@@ -1810,27 +1811,125 @@ for (const [base, pts] of Object.entries(CENTRAL_VESSELS)) {
 
 // ─── 2.12 Skin envelope (Layer 0) ─────────────────────────────────────────
 const SKIN_ST = defStruct({ id: 'skin', base: 'skin', kind: 'skin', layer: 'skin', region: 'body', side: 'C', info: SKIN });
+// Monotone cubic through the table rows: an ease per interval stood still at every row, which terraced the torso into
+// horizontal bands; this keeps the slope running through the rows and still never overshoots the drawn radii.
 function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance from start
+  const n = rows.length, M = rows.map(() => [0, 0, 0, 0]), v = (i, c) => rows[i][c + 1] || 0;
+  for (let c = 0; c < 4; c++) for (let i = 0; i < n; i++) {
+    const h0 = i ? rows[i][0] - rows[i - 1][0] : 0, h1 = i < n - 1 ? rows[i + 1][0] - rows[i][0] : 0;
+    const s0 = i ? (v(i, c) - v(i - 1, c)) / h0 : 0, s1 = i < n - 1 ? (v(i + 1, c) - v(i, c)) / h1 : 0;
+    M[i][c] = !i ? s1 : i === n - 1 ? s0 : s0 * s1 <= 0 ? 0 : 3 * (h0 + h1) / ((2 * h1 + h0) / s0 + (h1 + 2 * h0) / s1);
+  }
   return (t, d) => {
-    let i = 0; while (i < rows.length - 2 && d > rows[i + 1][0]) i++;
-    const a = rows[i], b = rows[i + 1], f = smooth(0, 1, clamp((d - a[0]) / (b[0] - a[0]), 0, 1));
-    return [a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f, (a[3] || 0) + ((b[3] || 0) - (a[3] || 0)) * f, (a[4] || 0) + ((b[4] || 0) - (a[4] || 0)) * f];
+    let i = 0; while (i < n - 2 && d > rows[i + 1][0]) i++;
+    const h = rows[i + 1][0] - rows[i][0], f = clamp((d - rows[i][0]) / h, 0, 1), f2 = f * f, f3 = f2 * f, out = [0, 0, 0, 0];
+    for (let c = 0; c < 4; c++) out[c] = v(i, c) * (2 * f3 - 3 * f2 + 1) + v(i + 1, c) * (3 * f2 - 2 * f3) + h * (M[i][c] * (f3 - 2 * f2 + f) + M[i + 1][c] * (f3 - f2));
+    return out;
   };
+}
+// Trunk, buttocks and thighs are separate tubes, so on their own they meet in hard crossing lines. BLEND lists them; after
+// every redraw blendSkin() reads the tubes back as distance fields, takes one smooth union of all five and moves each
+// vertex near a crossing onto it, with its normal. Both sides of a crossing then lie on the same surface with the same
+// shading, so the join disappears in any pose, without a second mesh to skin.
+const BLEND = { ready: false, tubes: [], kSide: 0.012, kThigh: 0.004, kBack: 0.04, kLeg: 0.046 };   // tubes: trunk, buttock R/L, leg R/L; k = width of each melt (m)
+function blendTube(sw, tMax) { BLEND.tubes.push({ sw, n: Math.round(sw.S * tMax), i: 0, d: 0, x: 0, y: 0, z: 0 }); }   // only rings up to tMax take part
+// signed distance (first order) and gradient of one tube at a point → T.d, T.x/y/z. `hop` walks from the last ring found.
+function tubeDist(T, x, y, z, hop) {
+  const g = T.sw.geometry.userData, F = g.frames, W = T.k, R = T.sw.R, S = T.sw.S, top = Math.min(S, T.n + 6);
+  const d2 = i => { const o = i * 14, a = x - F[o], b = y - F[o + 1], c = z - F[o + 2]; return a * a + b * b + c * c; };
+  let i = T.i, bd = d2(i);
+  if (hop) for (;;) {
+    const a = i ? d2(i - 1) : Infinity, b = i < top ? d2(i + 1) : Infinity;
+    if (a < bd && a <= b) { i--; bd = a; } else if (b < bd) { i++; bd = b; } else break;
+  } else for (let q = 0; q <= top; q++) { const v = d2(q); if (v < bd) { bd = v; i = q; } }
+  T.i = i;
+  const far = Math.sqrt(bd) - T.reach; if (far > 0.05) { T.d = far; T.x = T.y = T.z = 0; return; }   // wider than any melt: no part in it
+  const pl = q => { const o = q * 14; return (x - F[o]) * F[o + 9] + (y - F[o + 1]) * F[o + 10] + (z - F[o + 2]) * F[o + 11]; };
+  let s = pl(i); if ((s < 0 && i > 0) || i === S) { i--; s = pl(i); }
+  const s1 = pl(i + 1), den = s - s1, f = clamp(den > 1e-6 ? s / den : 0, 0, 1);   // between the two ring planes, so a ring's own vertices read exactly 0
+  const past = i === 0 && s < 0 ? -s : i === S - 1 && s1 > 0 ? s1 : 0, mid = past > 0 ? 0 : 1;   // past an open end: distance to a rounded tip
+  let e = 0, gx = 0, gy = 0, gz = 0;
+  for (let q = 0; q < 2; q++) {
+    const o = (i + q) * 14, wt = q ? f : 1 - f, dx = x - F[o], dy = y - F[o + 1], dz = z - F[o + 2], rx = F[o + 12], rz = F[o + 13];
+    const u = (dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / rx, v = (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / rz;
+    const j = (Math.atan2(v, u) / (Math.PI * 2) + 1) * R, j0 = Math.floor(j), fj = j - j0, ja = (i + q) * R + j0 % R, jb = (i + q) * R + (j0 + 1) % R, k = W[ja] * (1 - fj) + W[jb] * fj;
+    const h = Math.max(Math.hypot(u, v), 0.05), eq = h / k, a = wt * u / (h * k * rx), b = wt * v / (h * k * rz), c = -wt * Math.min(eq, 1.25) * (T.s[ja] * (1 - fj) + T.s[jb] * fj) * mid;   // c: the taper along the tube (capped: far off it would understate the distance)
+    e += eq * wt;
+    gx += a * F[o + 3] + b * F[o + 6] + c * F[o + 9]; gy += a * F[o + 4] + b * F[o + 7] + c * F[o + 10]; gz += a * F[o + 5] + b * F[o + 8] + c * F[o + 11];
+  }
+  const gl = Math.max(Math.hypot(gx, gy, gz), 0.5 / Math.max(F[i * 14 + 12], F[i * 14 + 13]));   // the floor holds on the axis, where the gradient dies
+  T.d = (e - 1) / gl; T.x = gx / gl; T.y = gy / gl; T.z = gz / gl;
+  if (past > 0) {   // round off the end: a flat cap made the distance jump at its rim, which crumpled the skin between the thighs
+    const o = s < 0 ? 0 : S * 14, re = (F[o + 12] + F[o + 13]) / 2, r = Math.max(T.d + re, 0), l = Math.max(Math.hypot(r, past), 1e-6), a = r / l, b = (s < 0 ? -past : past) / l;
+    T.x = T.x * a + F[o + 9] * b; T.y = T.y * a + F[o + 10] * b; T.z = T.z * a + F[o + 11] * b; T.d = l - re;
+  }
+}
+function smoothUnion(o, a, b, k) {   // polynomial smooth minimum of two distances, with the matching gradient
+  const h = Math.max(k - Math.abs(a.d - b.d), 0) / k, wb = a.d < b.d ? h / 2 : 1 - h / 2, d = Math.min(a.d, b.d) - h * h * k / 4;
+  const x = a.x + (b.x - a.x) * wb, y = a.y + (b.y - a.y) * wb, z = a.z + (b.z - a.z) * wb;
+  o.d = d; o.x = x; o.y = y; o.z = z; return o;
+}
+function blendSkin() {
+  const B = BLEND, Q = B.tubes;
+  if (!B.ready || !Q.some(T => T.sw.filled)) return;
+  for (const T of Q) if (!T.sw.filled) T.sw.update(true);   // a neighbour still holds its last melt: redraw it plain first
+  for (const T of Q) {   // each vertex's radius over the drawn ellipse, read back before anything moves
+    const { S, R, geometry: g } = T.sw, F = g.userData.frames, P = g.attributes.position.array; T.k = T.k || new Float32Array((S + 1) * R); T.s = T.s || new Float32Array((S + 1) * R);
+    for (let i = 0; i <= S; i++) for (let j = 0, o = i * 14; j < R; j++) {
+      const q = (i * R + j) * 3, dx = P[q] - F[o], dy = P[q + 1] - F[o + 1], dz = P[q + 2] - F[o + 2];
+      T.k[i * R + j] = Math.hypot((dx * F[o + 3] + dy * F[o + 4] + dz * F[o + 5]) / F[o + 12], (dx * F[o + 6] + dy * F[o + 7] + dz * F[o + 8]) / F[o + 13]);
+    }
+    for (let i = 0; i <= S; i++) {   // and how fast it widens along the tube, as a share of itself (centred, so normals do not facet ring by ring)
+      const a = Math.max(0, i - 1), b = Math.min(S, i + 1), A = a * 14, C = b * 14, ds = Math.max(Math.hypot(F[C] - F[A], F[C + 1] - F[A + 1], F[C + 2] - F[A + 2]), 1e-4);
+      const ease = smooth(0, 4, i) * smooth(0, 4, S - i);   // eased out at the tips, where the distance carries on without a taper
+      for (let j = 0; j < R; j++) { const r0 = T.k[a * R + j] * (F[A + 12] + F[A + 13]), r1 = T.k[b * R + j] * (F[C + 12] + F[C + 13]); T.s[i * R + j] = ease * (r1 - r0) / ds / (T.k[i * R + j] * (F[i * 14 + 12] + F[i * 14 + 13])); }
+    }
+    T.reach = 0; for (let i = 0; i <= Math.min(S, T.n + 6); i++) for (let j = 0; j < R; j++) T.reach = Math.max(T.reach, T.k[i * R + j] * Math.max(F[i * 14 + 12], F[i * 14 + 13]));
+    T.sw.filled = false;
+  }
+  const s1 = {}, s2 = {}, s3 = {}, deep = 0.016;
+  const field = (x, y, z, hop) => {
+    for (const T of Q) tubeDist(T, x, y, z, hop);
+    return smoothUnion(s1, smoothUnion(s1, Q[0], smoothUnion(s2, Q[1], Q[2], B.kSide), B.kBack), smoothUnion(s3, Q[3], Q[4], B.kThigh), B.kLeg);
+  };
+  for (const T of Q) {
+    const { S, R, geometry: g } = T.sw, P = g.attributes.position.array, N = g.attributes.normal.array, last = (S + 1) * R;
+    const nv = (T.n + 1) * R;
+    for (let q = 0; q < nv * 3; q += 3) {
+      let x = P[q], y = P[q + 1], z = P[q + 2], f = field(x, y, z, q % 24 !== 0);   // a full ring search every eighth vertex; its neighbours walk on from there
+      const own = -f.d; if (own < 2e-4) continue;   // no neighbour near enough to matter
+      const iso = Math.min(0, deep - own);   // vertices well inside a neighbour stay hidden, sinking away gradually
+      for (let it = 0; it < 4; it++) {
+        const m = clamp(iso - f.d, -0.012, 0.012); x += f.x * m; y += f.y * m; z += f.z * m;
+        if (Math.abs(m) < 3e-4) break;
+        f = field(x, y, z, true);
+      }
+      P[q] = x; P[q + 1] = y; P[q + 2] = z;
+      const w = smooth(0, 0.004, own), nx = N[q] + (f.x - N[q]) * w, ny = N[q + 1] + (f.y - N[q + 1]) * w, nz = N[q + 2] + (f.z - N[q + 2]) * w, l = Math.hypot(nx, ny, nz) || 1;
+      N[q] = nx / l; N[q + 1] = ny / l; N[q + 2] = nz / l;
+    }
+    for (let c = 0; c < 2; c++) {   // cap centres follow the middle of their melted ring, so an end closes flat: no hole, no point
+      const o = (last + c) * 3, F = g.userData.frames;
+      for (let a = 0; a < 3; a++) { let m = 0; for (let j = 0; j < R; j++) m += P[(c * S * R + j) * 3 + a]; P[o + a] = m / R; N[o + a] = F[c * S * 14 + 9 + a] * (c ? 1 : -1); }
+    }
+  }
 }
 {
   // trunk, crotch to neck base: buttocks and hips at the bottom (its cap hides between the thighs), waist, ribcage,
   // and a top that narrows into the neck so the trapezius slope carries the shoulder line instead of a flat shelf
+  // (the axis stays nearly straight in depth: a kink here bunches the back's rings into a crease)
   const torso = new Sweep({
-    anchors: [['pelvis', 0, 0.815, -0.02], ['pelvis', 0, 0.93, -0.012], ['@L4', 0, 0, 0.04], ['@L2', 0, 0, 0.045], ['thorax', 0, 1.22, 0.0], ['thorax', 0, 1.33, 0.0], ['thorax', 0, 1.43, -0.016], ['thorax', 0, 1.505, -0.03]].map(p => mkAnchor(p, 'C')),
-    S: 64, R: 32,
-    profile: tableProfile([[0, 0.03, 0.035, 0, 0.01], [0.01, 0.065, 0.06, 0, 0.012], [0.025, 0.105, 0.08, 0, 0.014], [0.045, 0.136, 0.092, 0, 0.014], [0.065, 0.153, 0.1, 0, 0.012], [0.085, 0.165, 0.106, 0, 0.012], [0.105, 0.171, 0.11, 0, 0.012], [0.135, 0.174, 0.11, 0, 0.012], [0.18, 0.166, 0.106, 0, 0.012], [0.24, 0.155, 0.104, 0, 0.013], [0.29, 0.146, 0.104, 0, 0.015], [0.39, 0.15, 0.11, 0, 0.011], [0.49, 0.156, 0.115, 0, 0.009], [0.56, 0.158, 0.118, 0, 0.012], [0.6, 0.15, 0.106, 0, 0.008], [0.63, 0.128, 0.088, 0, 0.004], [0.655, 0.1, 0.07], [0.68, 0.066, 0.056], [0.7, 0.045, 0.045]]),
+    anchors: [['pelvis', 0, 0.8, -0.02], ['pelvis', 0, 0.93, -0.012], ['@L4', 0, 0, 0.034], ['@L2', 0, 0, 0.034], ['thorax', 0, 1.22, -0.002], ['thorax', 0, 1.33, -0.006], ['thorax', 0, 1.43, -0.016], ['thorax', 0, 1.505, -0.03]].map(p => mkAnchor(p, 'C')),
+    S: 84, R: 44,
+    profile: tableProfile([[0, 0.008, 0.014, 0, 0.012], [0.02, 0.025, 0.036, 0, 0.012], [0.045, 0.052, 0.06, 0, 0.012], [0.07, 0.088, 0.082, 0, 0.012], [0.1, 0.132, 0.103, 0, 0.011], [0.125, 0.158, 0.111, 0, 0.01], [0.155, 0.17, 0.112, 0, 0.01], [0.195, 0.167, 0.109, 0, 0.011], [0.255, 0.156, 0.104, 0, 0.013], [0.305, 0.149, 0.104, 0, 0.014], [0.405, 0.15, 0.11, 0, 0.011], [0.505, 0.156, 0.115, 0, 0.009], [0.575, 0.158, 0.118, 0, 0.012], [0.615, 0.15, 0.106, 0, 0.008], [0.645, 0.128, 0.088, 0, 0.004], [0.67, 0.1, 0.07], [0.695, 0.066, 0.056], [0.715, 0.045, 0.045]]),
   });
   addSweepMesh(SKIN_ST, torso, 'skin', { regionFn: p => (p.y > 1.2 ? 'thorax' : 'core') });
+  blendTube(torso, 0.4);
   // buttocks: one mass per side over gluteus maximus, meeting at the natal cleft, ending in the gluteal fold over the thigh
   for (const s of [1, -1]) {
-    const bt = new Sweep({ anchors: [[0.064, 1.03, -0.055], [0.072, 0.93, -0.074], [0.07, 0.85, -0.07], [0.064, 0.808, -0.056]].map(([x, y, z]) => anchorAt(FR.C.pelvis, V(x * s, y, z))), S: 20, R: 20,
-      profile: tableProfile([[0, 0.035, 0.035], [0.05, 0.066, 0.064], [0.11, 0.075, 0.074, 0, -0.002], [0.17, 0.07, 0.068], [0.21, 0.05, 0.045], [0.235, 0.02, 0.016]]) });
-    bt.noWrap = true;
+    const bt = new Sweep({ anchors: [[0.062, 1.03, -0.042], [0.072, 0.93, -0.074], [0.071, 0.855, -0.066], [0.074, 0.812, -0.036]].map(([x, y, z]) => anchorAt(FR.C.pelvis, V(x * s, y, z))), S: 20, R: 20,
+      profile: tableProfile([[0, 0.02, 0.02], [0.05, 0.05, 0.046], [0.11, 0.07, 0.066], [0.17, 0.068, 0.064], [0.21, 0.048, 0.043], [0.228, 0.028, 0.024], [0.24, 0.006, 0.006]]) });
+    bt.noWrap = true; blendTube(bt, 1);
     addSweepMesh(SKIN_ST, bt, 'skin', { region: 'core' });
   }
   const neck = new Sweep({ anchors: [['thorax', 0, 1.44, -0.016], ['@C5', 0, 0, 0.012], ['@C2', 0, 0, 0.012], ['head', 0, 1.585, -0.03]].map(p => mkAnchor(p, 'C')), S: 20, R: 20, profile: tableProfile([[0, 0.07, 0.064], [0.05, 0.06, 0.06], [0.09, 0.055, 0.058], [0.2, 0.056, 0.058]]) });
@@ -1873,10 +1972,10 @@ function tableProfile(rows) {   // rows: [d, rx, rz, offN, offB] by distance fro
     // leg: rises inside the trunk so the hip, groin and gluteal folds are crossings of two smooth surfaces, not a rim
     const leg = new Sweep({
       anchors: [['pelvis', 0.072, 1.0, -0.014], ['pelvis', 0.088, 0.915, -0.005], ['fem', 0.1, 0.75, 0.0], ['tib', 0.09, 0.49, 0.0], ['tib', 0.085, 0.3, -0.01], ['tib', 0.08, 0.13, -0.005], ['foot', 0.08, 0.075, -0.005], ['foot', 0.08, 0.045, -0.002]].map(p => mkAnchor(p, k)),
-      S: 68, R: 24,
-      profile: tableProfile([[0, 0.035, 0.04], [0.03, 0.058, 0.064], [0.07, 0.08, 0.084], [0.12, 0.087, 0.088], [0.18, 0.083, 0.083], [0.32, 0.071, 0.07], [0.47, 0.055, 0.055], [0.51, 0.05, 0.052], [0.62, 0.05, 0.056, 0, -0.012], [0.69, 0.048, 0.052, 0, -0.01], [0.82, 0.034, 0.034], [0.88, 0.031, 0.031], [0.925, 0.036, 0.032], [0.955, 0.02, 0.018]]),
+      S: 68, R: 32,
+      profile: tableProfile([[0, 0.026, 0.03], [0.03, 0.046, 0.05], [0.07, 0.066, 0.068], [0.12, 0.081, 0.081], [0.18, 0.083, 0.083], [0.32, 0.071, 0.07], [0.47, 0.055, 0.055], [0.51, 0.05, 0.052], [0.62, 0.05, 0.056, 0, -0.012], [0.69, 0.048, 0.052, 0, -0.01], [0.82, 0.034, 0.034], [0.88, 0.031, 0.031], [0.925, 0.036, 0.032], [0.955, 0.02, 0.018]]),
     });
-    addSweepMesh(SKIN_ST, leg, 'skin', { region: 'll' + k });
+    addSweepMesh(SKIN_ST, leg, 'skin', { region: 'll' + k }); blendTube(leg, 0.3);
     // foot (drawn, not wrapped): round heel, high instep, wide flat ball, toes rounding off; the big toe stands proud
     const foot = new Sweep({
       anchors: [['foot2', 0.08, 0.032, -0.068], ['foot2', 0.08, 0.038, -0.03], ['foot2', 0.08, 0.036, 0.03], ['foot2', 0.083, 0.026, 0.09], ['foot2', 0.086, 0.018, 0.145], ['foot2', 0.088, 0.014, 0.176], ['foot2', 0.089, 0.012, 0.192]].map(p => mkAnchor(p, k)),
@@ -1978,11 +2077,12 @@ function wrapSkin() {
     // fade back to the drawn taper where tubes join (trunk ends, limb roots) and past wrapEnd (arc length): the designed parts stay as drawn
     for (let i = 0, d = 0; i <= S; i++) {
       if (i) d += Math.hypot(F[i * 14] - F[i * 14 - 14], F[i * 14 + 1] - F[i * 14 - 13], F[i * 14 + 2] - F[i * 14 - 12]);
-      const t = i / S, f = (trunk ? smooth(0.2, 0.34, t) * smooth(0.0, 0.14, 1 - t) : reg[0] === 'l' ? smooth(0.06, 0.16, t) : smooth(0.0, 0.12, t)) * (sw.wrapEnd ? 1 - smooth(sw.wrapEnd - 0.03, sw.wrapEnd, d) : 1);
+      const t = i / S, f = (trunk ? smooth(0.2, 0.34, t) * smooth(0.0, 0.14, 1 - t) : reg[0] === 'l' ? smooth(0.06, 0.24, t) : smooth(0.0, 0.12, t)) * (sw.wrapEnd ? 1 - smooth(sw.wrapEnd - 0.03, sw.wrapEnd, d) : 1);
       for (let j = 0; j < R; j++) { const k = i * R + j; w[k] = Math.min(1 + (w[k] - 1) * f, 1.8); }
     }
     geo.userData.wrap = w;
     geo.userData.fatK = reg === 'body' ? FATK.body : sw.S <= 30 ? FATK.foot : reg.startsWith('ul') ? FATK.ul : FATK.ll;
     sw.update(true);
   }
+  BLEND.ready = true; blendSkin();
 }
