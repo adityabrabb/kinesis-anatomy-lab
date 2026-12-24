@@ -127,13 +127,13 @@ const MUSCLES = {
           pts: [org, ['hum', r4(G[0] + Ra * c), 1.4343, r4(G[2] + Ra * s)], ['hum', r4(S[0] + Rm * c), 1.3811, r4(S[2] + Rm * s)], ['hum', 0.201, 1.3249, r4(-0.0338 + 0.004 * s)]] };
       };
       return [
-        band('Anterior part, clavicular fibres', 0.14, 70, 0.052, 0.034, ['thorax', 0.1385, 1.4819, 0.033]),
-        band('Anterior part, acromial fibres', 0.12, 44, 0.047, 0.034, ['scap', 0.1407, 1.4569, -0.0723]),
-        band('Middle part, front', 0.10, 20, 0.043, 0.0335, ['scap', 0.1453, 1.4788, -0.0638]),
-        band('Middle part, centre', 0.10, -4, 0.04, 0.0325, ['scap', 0.1482, 1.4797, -0.0786]),
-        band('Middle part, back', 0.10, -28, 0.041, 0.0335, ['scap', 0.144, 1.4757, -0.0968]),
-        band('Posterior part, lateral fibres', 0.22, -52, 0.044, 0.034, ['scap', 0.1255, 1.4696, -0.1169]),
-        band('Posterior part, medial fibres', 0.22, -70, 0.046, 0.034, ['scap', 0.0972, 1.4656, -0.1357]),
+        band('Anterior part, clavicular fibres', 0.14, 70, 0.058, 0.034, ['clav', 0.1129, 1.4678, -0.0311]),
+        band('Anterior part, acromial fibres', 0.12, 44, 0.053, 0.034, ['scap', 0.1511, 1.4778, -0.0078]),
+        band('Middle part, front', 0.10, 20, 0.049, 0.0335, ['scap', 0.1618, 1.4756, -0.0198]),
+        band('Middle part, centre', 0.10, -4, 0.052, 0.0325, ['scap', 0.1657, 1.4736, -0.0361]),
+        band('Middle part, back', 0.10, -28, 0.047, 0.0335, ['scap', 0.1612, 1.4705, -0.0546]),
+        band('Posterior part, lateral fibres', 0.22, -52, 0.05, 0.034, ['scap', 0.1428, 1.4639, -0.0748]),
+        band('Posterior part, medial fibres', 0.22, -70, 0.046, 0.034, ['scap', 0.1156, 1.4609, -0.0943]),
       ];
     })(),
   },
@@ -152,9 +152,9 @@ const MUSCLES = {
     primary: { joint: 'elbow', dof: 'flex' },
     slips: [
       { n: 'Long head', share: 0.59, r: 0.0155, f: 0.78, tp: 0.24, td: 0.13,
-        pts: [['scap', 0.1367, 1.4465, -0.0785], ['hum', 0.1657, 1.4645, -0.0223], ['hum', 0.1829, 1.4186, -0.018], ['hum', 0.1861, 1.3577, -0.0084], ['hum', 0.1884, 1.2827, 0.0034], ['hum', 0.1899, 1.2171, 0.0071], ['rad', 0.2051, 1.1102, -0.0233]] },
+        pts: [['scap', 0.1528, 1.4398, -0.0351], ['hum', 0.1697, 1.4626, -0.0172], ['hum', 0.1867, 1.4159, -0.0165], ['hum', 0.1927, 1.3544, -0.0093], ['hum', 0.1982, 1.2784, -0.0007], ['hum', 0.2029, 1.2127, 0.0002], ['rad', 0.2048, 1.1051, -0.031]] },
       { n: 'Short head', share: 0.41, r: 0.0155, f: 0.78, tp: 0.12, td: 0.15,
-        pts: [['scap', 0.1125, 1.4267, -0.0304], ['hum', 0.1564, 1.397, 0.0049], ['hum', 0.1661, 1.3576, 0.0041], ['hum', 0.1753, 1.2827, 0.0039], ['hum', 0.1839, 1.2171, 0.0071], ['rad', 0.2051, 1.1102, -0.0233]] },
+        pts: [['scap', 0.1271, 1.426, 0.0119], ['hum', 0.1647, 1.3924, 0.0078], ['hum', 0.1752, 1.3529, 0.005], ['hum', 0.1859, 1.2775, 0.0015], ['hum', 0.1973, 1.2122, 0.001], ['rad', 0.2048, 1.1051, -0.031]] },
     ],
   },
   brachialis: {
@@ -170,7 +170,7 @@ const MUSCLES = {
     fact: 'Brachialis makes more elbow-flexion force than biceps in most people.',
     primary: { joint: 'elbow', dof: 'flex' },
     slips: [{ n: 'Brachialis', share: 1, r: 0.0215, f: 0.5, tp: 0.03, td: 0.13,
-      pts: [['hum', 0.1905, 1.339, -0.0205], ['hum', 0.189, 1.2734, -0.0159], ['hum', 0.1863, 1.2125, -0.0163], ['elb', 0.1872, 1.1327, -0.0171]] }],
+      pts: [['hum', 0.1955, 1.3355, -0.0215], ['hum', 0.1966, 1.269, -0.0192], ['hum', 0.1958, 1.2077, -0.0214], ['elb', 0.1903, 1.1282, -0.0297]] }],
   },
   brachioradialis: {
     name: 'Brachioradialis', latin: 'Musculus brachioradialis', group: 'Forearm · lateral (radial) group', region: 'ul',
@@ -185,7 +185,7 @@ const MUSCLES = {
     fact: 'Its insertion is far from the elbow, so it is a "shunt" muscle that also presses the joint together.',
     primary: { joint: 'elbow', dof: 'flex' },
     slips: [{ n: 'Brachioradialis', share: 1, r: 0.0125, f: 0.85, tp: 0.03, td: 0.47,
-      pts: [['hum', 0.2051, 1.2875, -0.0391], ['hum', 0.213, 1.2453, -0.0244], ['elb', 0.2296, 1.0866, -0.0016], ['rad', 0.2353, 0.9688, -0.0219], ['rad', 0.2393, 0.9046, -0.0286]] }],
+      pts: [['hum', 0.2076, 1.285, -0.0436], ['hum', 0.2185, 1.2428, -0.0326], ['elb', 0.23, 1.0898, -0.0087], ['rad', 0.2276, 0.9798, -0.0334], ['rad', 0.2278, 0.9226, -0.0412]] }],
   },
   triceps: {
     name: 'Triceps brachii', latin: 'Musculus triceps brachii', group: 'Arm · posterior compartment', region: 'ul',
@@ -202,11 +202,11 @@ const MUSCLES = {
     primary: { joint: 'elbow', dof: 'flex' },
     slips: [
       { n: 'Long head', share: 0.39, r: 0.019, f: 0.75, tp: 0.1, td: 0.2,
-        pts: [['scap', 0.1291, 1.4135, -0.0962], ['hum', 0.1605, 1.3671, -0.0665], ['hum', 0.1721, 1.3015, -0.0659], ['hum', 0.181, 1.2453, -0.0644], ['hum', 0.1836, 1.2078, -0.0597], ['elb', 0.1857, 1.1799, -0.0565]] },
+        pts: [['scap', 0.1463, 1.4075, -0.0538], ['hum', 0.1594, 1.363, -0.062], ['hum', 0.1721, 1.2972, -0.0644], ['hum', 0.1821, 1.2412, -0.0659], ['hum', 0.1864, 1.2029, -0.0623], ['elb', 0.1911, 1.1685, -0.0692]] },
       { n: 'Lateral head', share: 0.305, r: 0.0165, f: 0.7, tp: 0.03, td: 0.2, out: [0.8, 0, -0.6],
-        pts: [['hum', 0.1897, 1.3718, -0.0486], ['hum', 0.1995, 1.3109, -0.0605], ['hum', 0.199, 1.2453, -0.0614], ['hum', 0.194, 1.2172, -0.0579], ['elb', 0.1877, 1.1799, -0.0565]] },
+        pts: [['hum', 0.1895, 1.3698, -0.0492], ['hum', 0.1985, 1.3089, -0.0633], ['hum', 0.1994, 1.2425, -0.0657], ['hum', 0.1957, 1.2131, -0.0622], ['elb', 0.1931, 1.1687, -0.0691]] },
       { n: 'Medial head', share: 0.305, r: 0.0135, f: 0.9, tp: 0.03, td: 0.17,
-        pts: [['hum', 0.1634, 1.3249, -0.0478], ['hum', 0.1677, 1.264, -0.0527], ['hum', 0.1753, 1.2125, -0.0558], ['elb', 0.1837, 1.1799, -0.0565]] },
+        pts: [['hum', 0.1663, 1.3206, -0.0455], ['hum', 0.1713, 1.2593, -0.0523], ['hum', 0.1794, 1.2073, -0.0573], ['elb', 0.1891, 1.1684, -0.0693]] },
     ],
   },
   wristFlexors: {
@@ -224,9 +224,9 @@ const MUSCLES = {
     primary: { joint: 'wrist', dof: 'flex' },
     slips: [
       { n: 'Flexor carpi radialis', share: 0.4, r: 0.0095, f: 0.75, tp: 0.03, td: 0.42,
-        pts: [['hum', 0.1612, 1.1703, -0.0351], ['elb', 0.1895, 1.0867, -0.0056], ['elb', 0.2011, 1.0117, -0.0064], ['elb', 0.2058, 0.9368, -0.0072], ['hand', 0.2183, 0.8694, -0.0295]] },
+        pts: [['hum', 0.1718, 1.164, -0.0361], ['elb', 0.1916, 1.0869, -0.0154], ['elb', 0.2039, 1.0193, -0.012], ['elb', 0.2086, 0.9522, -0.004], ['hand', 0.2147, 0.8796, -0.021]] },
       { n: 'Flexor carpi ulnaris', share: 0.6, r: 0.0105, f: 0.8, tp: 0.03, td: 0.36,
-        pts: [['hum', 0.1565, 1.1656, -0.04], ['elb', 0.1701, 1.076, -0.0217], ['elb', 0.1787, 1.001, -0.0245], ['elb', 0.1847, 0.9368, -0.0192], ['hand', 0.1914, 0.8837, -0.0298]] },
+        pts: [['hum', 0.1668, 1.1594, -0.0409], ['elb', 0.1745, 1.0748, -0.0317], ['elb', 0.183, 1.0075, -0.0309], ['elb', 0.1892, 0.9501, -0.014], ['hand', 0.1843, 0.8938, -0.019]] },
     ],
   },
   wristExtensors: {
@@ -244,11 +244,11 @@ const MUSCLES = {
     primary: { joint: 'wrist', dof: 'flex' },
     slips: [
       { n: 'Extensor carpi radialis longus', share: 0.35, r: 0.0105, f: 0.8, tp: 0.03, td: 0.4,
-        pts: [['hum', 0.2077, 1.2359, -0.0362], ['hum', 0.2156, 1.1797, -0.0312], ['elb', 0.2262, 1.0438, -0.026], ['rad', 0.2254, 0.926, -0.0473], ['hand', 0.2213, 0.8656, -0.0542]] },
+        pts: [['hum', 0.2117, 1.233, -0.0433], ['hum', 0.2212, 1.1754, -0.0394], ['elb', 0.2298, 1.0496, -0.0308], ['rad', 0.2149, 0.9425, -0.0572], ['hand', 0.2131, 0.8823, -0.0567]] },
       { n: 'Extensor carpi radialis brevis', share: 0.3, r: 0.0105, f: 0.8, tp: 0.03, td: 0.4,
-        pts: [['hum', 0.2144, 1.1751, -0.0411], ['elb', 0.2282, 1.0438, -0.039], ['rad', 0.2254, 0.9261, -0.0493], ['hand', 0.2103, 0.867, -0.0538]] },
+        pts: [['hum', 0.2184, 1.1706, -0.0492], ['elb', 0.2326, 1.0493, -0.0437], ['rad', 0.2148, 0.9426, -0.0591], ['hand', 0.2011, 0.882, -0.0548]] },
       { n: 'Extensor carpi ulnaris', share: 0.35, r: 0.009, f: 0.8, tp: 0.03, td: 0.35,
-        pts: [['hum', 0.2138, 1.1629, -0.0399], ['elb', 0.1941, 1.0439, -0.056], ['elb', 0.1864, 0.9261, -0.0473], ['hand', 0.1873, 0.8656, -0.0502]] },
+        pts: [['hum', 0.2183, 1.1581, -0.048], ['elb', 0.2002, 1.0463, -0.062], ['elb', 0.1927, 0.9393, -0.0489], ['hand', 0.1789, 0.8773, -0.0451]] },
     ],
   },
   supraspinatus: {
@@ -264,7 +264,7 @@ const MUSCLES = {
     fact: 'Rotator cuff = SITS: Supraspinatus, Infraspinatus, Teres minor, Subscapularis.',
     primary: { joint: 'shoulder', dof: 'abd' },
     slips: [{ n: 'Supraspinatus', share: 1, r: 0.0185, f: 0.5, tp: 0.02, td: 0.25, out: [0.3, 0.5, -0.8],
-      pts: [['scap', 0.0697, 1.4479, -0.146], ['scap', 0.097, 1.4556, -0.1317], ['scap', 0.1186, 1.4659, -0.0982], ['hum', 0.1758, 1.4495, -0.036]] }],
+      pts: [['scap', 0.0866, 1.4435, -0.1036], ['scap', 0.1145, 1.4507, -0.0905], ['scap', 0.1387, 1.4586, -0.0558], ['hum', 0.1764, 1.4481, -0.0334]] }],
   },
   infraspinatus: {
     name: 'Infraspinatus', latin: 'Musculus infraspinatus', group: 'Rotator cuff', region: 'ul',
@@ -280,9 +280,9 @@ const MUSCLES = {
     primary: { joint: 'shoulder', dof: 'rot' },
     slips: [
       { n: 'Upper fibres', share: 0.5, r: 0.0215, f: 0.42, tp: 0.02, td: 0.2, out: [0.5, 0.1, -0.86],
-        pts: [['scap', 0.0699, 1.4082, -0.1595], ['scap', 0.1026, 1.4204, -0.138], ['scap', 0.124, 1.4262, -0.1152], ['hum', 0.1826, 1.4373, -0.0438]] },
+        pts: [['scap', 0.0866, 1.4025, -0.1141], ['scap', 0.1191, 1.4137, -0.0924], ['scap', 0.1409, 1.4202, -0.0705], ['hum', 0.1813, 1.4365, -0.0432]] },
       { n: 'Lower fibres', share: 0.5, r: 0.0215, f: 0.42, tp: 0.02, td: 0.2, out: [0.5, 0.1, -0.86],
-        pts: [['scap', 0.072, 1.3523, -0.1622], ['scap', 0.1009, 1.3792, -0.1426], ['scap', 0.1229, 1.4147, -0.1142], ['hum', 0.1828, 1.4345, -0.0457]] },
+        pts: [['scap', 0.0888, 1.3467, -0.1184], ['scap', 0.1175, 1.3733, -0.0985], ['scap', 0.1396, 1.4085, -0.0702], ['hum', 0.1813, 1.4337, -0.0453]] },
     ],
   },
   teresMinor: {
@@ -297,7 +297,7 @@ const MUSCLES = {
     clinical: 'It shares the axillary nerve with the deltoid, so a surgical-neck fracture can weaken both.',
     fact: 'Together with teres major it forms the quadrangular and triangular spaces that nerves and vessels pass through.',
     slips: [{ n: 'Teres minor', share: 1, r: 0.0085, f: 0.7, tp: 0.05, td: 0.2, out: [0.5, 0, -0.85],
-      pts: [['scap', 0.1079, 1.3779, -0.1318], ['scap', 0.1226, 1.4036, -0.1164], ['hum', 0.1831, 1.4158, -0.0564]] }],
+      pts: [['scap', 0.1245, 1.3723, -0.0885], ['scap', 0.1389, 1.3979, -0.0727], ['hum', 0.1813, 1.4147, -0.0558]] }],
   },
   teresMajor: {
     name: 'Teres major', latin: 'Musculus teres major', group: 'Shoulder · posterior', region: 'ul',
@@ -311,7 +311,7 @@ const MUSCLES = {
     clinical: 'It forms the lower border of the quadrangular space, through which the axillary nerve passes.',
     fact: 'It runs in company with the latissimus dorsi tendon and forms the lower part of the back wall of the armpit.',
     slips: [{ n: 'Teres major', share: 1, r: 0.0125, f: 0.5, tp: 0.04, td: 0.12, out: [0.05, 0.3, -0.95],
-      pts: [['scap', 0.0719, 1.3243, -0.171], ['scap', 0.094, 1.3367, -0.1627], ['hum', 0.1518, 1.3483, -0.0832], ['hum', 0.1693, 1.3558, -0.0244]] }],
+      pts: [['scap', 0.089, 1.3193, -0.1267], ['scap', 0.1097, 1.331, -0.1181], ['hum', 0.1504, 1.343, -0.077], ['hum', 0.1748, 1.3518, -0.0225]] }],
   },
   subscapularis: {
     name: 'Subscapularis', latin: 'Musculus subscapularis', group: 'Rotator cuff', region: 'ul',
@@ -326,9 +326,9 @@ const MUSCLES = {
     fact: 'It is the only rotator cuff muscle on the front of the scapula.',
     slips: [
       { n: 'Upper fibres', share: 0.5, r: 0.018, f: 0.4, tp: 0.03, td: 0.15, out: [-0.1, 0.1, 1],
-        pts: [['scap', 0.0721, 1.4153, -0.1368], ['scap', 0.1052, 1.4194, -0.1107], ['scap', 0.1205, 1.4154, -0.0912], ['hum', 0.1681, 1.4157, -0.0154]] },
+        pts: [['scap', 0.0894, 1.4094, -0.0941], ['scap', 0.1226, 1.4135, -0.0683], ['scap', 0.1387, 1.4089, -0.0493], ['hum', 0.1736, 1.4125, -0.0124]] },
       { n: 'Lower fibres', share: 0.5, r: 0.018, f: 0.4, tp: 0.03, td: 0.15, out: [-0.1, 0.1, 1],
-        pts: [['scap', 0.0652, 1.3563, -0.1465], ['scap', 0.0979, 1.3868, -0.1245], ['scap', 0.1189, 1.4036, -0.0992], ['hum', 0.1677, 1.4064, -0.0173]] },
+        pts: [['scap', 0.0832, 1.3502, -0.1047], ['scap', 0.1153, 1.381, -0.0823], ['scap', 0.1362, 1.3976, -0.057], ['hum', 0.1732, 1.4032, -0.0144]] },
     ],
   },
   coracobrachialis: {
@@ -343,7 +343,7 @@ const MUSCLES = {
     clinical: 'The musculocutaneous nerve pierces it, so it is the landmark for that nerve in the armpit.',
     fact: 'Its name says it all: from the coracoid to the arm (brachium).',
     slips: [{ n: 'Coracobrachialis', share: 1, r: 0.0085, f: 0.8, tp: 0.05, td: 0.15,
-      pts: [['scap', 0.1125, 1.4267, -0.0304], ['hum', 0.1548, 1.3904, -0.004], ['hum', 0.1678, 1.3483, -0.0202], ['hum', 0.1711, 1.3155, -0.0256]] }],
+      pts: [['scap', 0.1271, 1.426, 0.0119], ['hum', 0.1626, 1.3861, -0.0004], ['hum', 0.174, 1.3439, -0.0186], ['hum', 0.1772, 1.3111, -0.0251]] }],
   },
   anconeus: {
     name: 'Anconeus', latin: 'Musculus anconeus', group: 'Arm · posterior compartment', region: 'ul',
@@ -357,7 +357,7 @@ const MUSCLES = {
     clinical: 'Its fascia is used to cover the radial head after some elbow surgeries.',
     fact: 'Its name comes from the Greek for "elbow".',
     slips: [{ n: 'Anconeus', share: 1, r: 0.0105, f: 0.4, tp: 0.05, td: 0.12, out: [0.3, 0, -1],
-      pts: [['hum', 0.2148, 1.1695, -0.0435], ['elb', 0.2035, 1.1349, -0.0475], ['elb', 0.1935, 1.0867, -0.0486]] }],
+      pts: [['hum', 0.2185, 1.1649, -0.0517], ['elb', 0.2084, 1.1298, -0.0576], ['elb', 0.1994, 1.0853, -0.056]] }],
   },
   pronatorTeres: {
     name: 'Pronator teres', latin: 'Musculus pronator teres', group: 'Forearm · anterior compartment (superficial)', region: 'ul',
@@ -371,7 +371,7 @@ const MUSCLES = {
     clinical: 'The median nerve passes between its two heads, and can be squeezed there (pronator syndrome).',
     fact: 'It forms the medial wall of the cubital fossa, the triangle where blood is drawn.',
     slips: [{ n: 'Pronator teres', share: 1, r: 0.0105, f: 0.8, tp: 0.05, td: 0.3,
-      pts: [['hum', 0.1605, 1.1797, -0.0312], ['elb', 0.1855, 1.1188, -0.0112], ['elb', 0.2082, 1.0759, -0.0157], ['rad', 0.2242, 1.0278, -0.0242]] }],
+      pts: [['hum', 0.1715, 1.1734, -0.0321], ['elb', 0.1881, 1.1158, -0.0231], ['elb', 0.211, 1.0782, -0.0231], ['rad', 0.2193, 1.0322, -0.034]] }],
   },
   palmarisLongus: {
     name: 'Palmaris longus', latin: 'Musculus palmaris longus', group: 'Forearm · anterior compartment (superficial)', region: 'ul',
@@ -385,7 +385,7 @@ const MUSCLES = {
     clinical: 'Surgeons often borrow its tendon as a graft because losing it costs almost no strength.',
     fact: 'Touch your thumb to your little finger and flex the wrist: if you have one, its tendon stands up in the middle of the wrist.',
     slips: [{ n: 'Palmaris longus', share: 1, r: 0.0055, f: 0.8, tp: 0.04, td: 0.62,
-      pts: [['hum', 0.1629, 1.175, -0.0351], ['elb', 0.1862, 1.076, -0.0057], ['elb', 0.1988, 0.9689, -0.0069], ['hand', 0.2084, 0.8831, -0.0241], ['hand', 0.2083, 0.8592, -0.0281]] }],
+      pts: [['hum', 0.1731, 1.1688, -0.0363], ['elb', 0.1889, 1.0768, -0.0151], ['elb', 0.2018, 0.9805, -0.0112], ['hand', 0.203, 0.8945, -0.022], ['hand', 0.2041, 0.8638, -0.0283]] }],
   },
   fingerFlexors: {
     name: 'Flexor digitorum superficialis', latin: 'Musculus flexor digitorum superficialis', group: 'Forearm · anterior compartment (intermediate)', region: 'ul',
@@ -398,11 +398,16 @@ const MUSCLES = {
     plain: 'A broad layer of muscle under the wrist flexors, with four separate tendons running through the carpal tunnel to the fingers. It does the hooking part of a grip.',
     clinical: 'The tendons share the carpal tunnel with the median nerve; swelling there causes carpal tunnel syndrome.',
     fact: 'Its tendons split near the finger so that the tendon of the deep flexor can pass through to the fingertip.',
-    slips: (() => {
-      const FX = [0.2205, 0.202, 0.1835, 0.165], WX = [0.203, 0.197, 0.191, 0.185];
-      return ['index', 'middle', 'ring', 'little'].map((nm, i) => ({ n: 'To the ' + nm + ' finger', share: 0.25, r: 0.0088, f: 0.9, tp: 0.03, td: 0.5,
-        pts: [['hum', 0.1623, 1.1685, -0.035], ['elb', 0.181 + i * 0.005, 1.03, -0.014], ['elb', 0.19 + (i - 1.5) * 0.004, 0.94, -0.016], ['hand', WX[i], 0.85, -0.0165], ['hand', 0.2 + (FX[i] - 0.19) * 0.7, 0.8, -0.0145], ['mcp' + i, FX[i], 0.756, -0.0155], ['pip' + i, FX[i], 0.7135, -0.0155 + 0.0006]] }));
-    })(),
+    slips: [
+      { n: 'To the index finger', share: 0.25, r: 0.0088, f: 0.9, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.1728, 1.1621, -0.0363], ['elb', 0.187, 1.0759, -0.0289], ['elb', 0.1964, 0.9892, -0.0274], ['hand', 0.2102, 0.9021, -0.024], ['hand', 0.2366, 0.8608, -0.0348], ['mcp0', 0.2261, 0.8257, -0.0428], ['pip0', 0.2387, 0.7774, -0.0452]] },
+      { n: 'To the middle finger', share: 0.25, r: 0.0088, f: 0.9, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.1728, 1.1621, -0.0363], ['elb', 0.1919, 1.0764, -0.0285], ['elb', 0.2002, 0.9895, -0.0272], ['hand', 0.2042, 0.9007, -0.0232], ['hand', 0.2177, 0.8574, -0.0339], ['mcp1', 0.2101, 0.833, -0.0398], ['pip1', 0.211, 0.7831, -0.036]] },
+      { n: 'To the ring finger', share: 0.25, r: 0.0088, f: 0.9, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.1728, 1.1621, -0.0363], ['elb', 0.1968, 1.0768, -0.0281], ['elb', 0.2041, 0.9898, -0.0269], ['hand', 0.198, 0.8996, -0.0221], ['hand', 0.2033, 0.8584, -0.0337], ['mcp2', 0.1925, 0.834, -0.0355], ['pip2', 0.1876, 0.7836, -0.0318]] },
+      { n: 'To the little finger', share: 0.25, r: 0.0088, f: 0.9, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.1728, 1.1621, -0.0363], ['elb', 0.2016, 1.0772, -0.0277], ['elb', 0.208, 0.99, -0.0267], ['hand', 0.1917, 0.8986, -0.0204], ['hand', 0.1921, 0.8589, -0.0316], ['mcp3', 0.1753, 0.8345, -0.031], ['pip3', 0.1643, 0.7852, -0.0224]] },
+    ],
   },
   fingerExtensors: {
     name: 'Extensor digitorum', latin: 'Musculus extensor digitorum (with extensor digiti minimi)', group: 'Forearm · posterior compartment (superficial)', region: 'ul',
@@ -415,11 +420,16 @@ const MUSCLES = {
     plain: 'The muscle on the back of the forearm whose four tendons fan out over the back of the hand to open the fingers.',
     clinical: 'Tendons crossing the knuckles are easy to cut: a divided extensor leaves the finger bent. The tendons of a clenched fist stand out on the back of the hand.',
     fact: 'The tendons of the ring and middle fingers are tied together by bands (juncturae), which is why it is hard to lift the ring finger alone.',
-    slips: (() => {
-      const FX = [0.2205, 0.202, 0.1835, 0.165], WX = [0.2, 0.196, 0.19, 0.184], lenP = [0.04, 0.045, 0.042, 0.033];
-      return ['index', 'middle', 'ring', 'little'].map((nm, i) => ({ n: 'To the ' + nm + ' finger', share: 0.25, r: 0.0082, f: 0.85, tp: 0.03, td: 0.5,
-        pts: [['hum', 0.2144, 1.1751, -0.0451], ['elb', 0.208 - i * 0.005, 1.03, -0.052], ['rad', 0.205 - i * 0.005, 0.93, -0.0465], ['hand', WX[i], 0.855, -0.043], ['hand', 0.2 + (FX[i] - 0.19) * 0.8, 0.8, -0.0365], ['mcp' + i, FX[i], 0.752, -0.032], ['pip' + i, FX[i], 0.752 - lenP[i], -0.0295]] }));
-    })(),
+    slips: [
+      { n: 'To the index finger', share: 0.25, r: 0.0082, f: 0.85, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.2178, 1.1707, -0.0532], ['elb', 0.2159, 1.0767, -0.0638], ['rad', 0.2054, 0.9806, -0.0615], ['hand', 0.2009, 0.9146, -0.049], ['hand', 0.2303, 0.8642, -0.0581], ['mcp0', 0.2281, 0.8231, -0.0648], ['pip0', 0.237, 0.7719, -0.0589]] },
+      { n: 'To the middle finger', share: 0.25, r: 0.0082, f: 0.85, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.2178, 1.1707, -0.0532], ['elb', 0.2111, 1.0763, -0.064], ['rad', 0.2007, 0.9805, -0.0612], ['hand', 0.1967, 0.9134, -0.0484], ['hand', 0.215, 0.8644, -0.0569], ['mcp1', 0.2077, 0.8288, -0.0606], ['pip1', 0.21, 0.773, -0.0517]] },
+      { n: 'To the ring finger', share: 0.25, r: 0.0082, f: 0.85, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.2178, 1.1707, -0.0532], ['elb', 0.2063, 1.0759, -0.0642], ['rad', 0.196, 0.9804, -0.0609], ['hand', 0.1905, 0.9121, -0.0476], ['hand', 0.1994, 0.8638, -0.0544], ['mcp2', 0.1903, 0.8301, -0.0565], ['pip2', 0.1859, 0.7765, -0.0468]] },
+      { n: 'To the little finger', share: 0.25, r: 0.0082, f: 0.85, tp: 0.03, td: 0.5,
+        pts: [['hum', 0.2178, 1.1707, -0.0532], ['elb', 0.2015, 1.0754, -0.0644], ['rad', 0.1912, 0.9803, -0.0606], ['hand', 0.1841, 0.9109, -0.0466], ['hand', 0.1845, 0.864, -0.0505], ['mcp3', 0.1732, 0.8284, -0.0507], ['pip3', 0.1635, 0.7879, -0.0399]] },
+    ],
   },
   thumbExtensors: {
     name: 'Abductor pollicis longus and extensor pollicis brevis', latin: 'Musculus abductor pollicis longus et extensor pollicis brevis', group: 'Forearm · posterior compartment (deep)', region: 'ul',
@@ -434,9 +444,9 @@ const MUSCLES = {
     fact: 'They are the muscles that cross over the tendons of the radial wrist extensors, the only two in the forearm that do.',
     slips: [
       { n: 'Abductor pollicis longus', share: 0.55, r: 0.0085, f: 0.7, tp: 0.03, td: 0.45,
-        pts: [['elb', 0.2001, 1.0439, -0.049], ['rad', 0.2168, 0.9689, -0.0484], ['rad', 0.2374, 0.91, -0.037], ['hand', 0.2404, 0.8762, -0.0317], ['tmcp', 0.2466, 0.8637, -0.0356]] },
+        pts: [['elb', 0.206, 1.047, -0.055], ['rad', 0.2085, 0.9805, -0.057], ['rad', 0.2259, 0.9278, -0.0487], ['hand', 0.2364, 0.8937, -0.0335], ['tmcp', 0.2437, 0.8699, -0.032]] },
       { n: 'Extensor pollicis brevis', share: 0.45, r: 0.0065, f: 0.7, tp: 0.03, td: 0.45,
-        pts: [['elb', 0.2038, 1.0332, -0.0511], ['rad', 0.2198, 0.9689, -0.0499], ['rad', 0.2374, 0.91, -0.039], ['hand', 0.2449, 0.8761, -0.0352], ['tmcp', 0.2576, 0.8437, -0.0266]] },
+        pts: [['elb', 0.2095, 1.0374, -0.0565], ['rad', 0.2113, 0.9806, -0.0586], ['rad', 0.2258, 0.9279, -0.0506], ['hand', 0.2402, 0.8955, -0.0376], ['tmcp', 0.2576, 0.8456, -0.0306]] },
     ],
   },
   thenar: {
@@ -452,11 +462,11 @@ const MUSCLES = {
     fact: 'Opposition of the thumb is the move that makes the human hand so adept; apes can only do it clumsily.',
     slips: [
       { n: 'Abductor pollicis brevis', share: 0.4, r: 0.0105, f: 0.85, tp: 0.06, td: 0.15,
-        pts: [['hand', 0.2234, 0.8818, -0.0209], ['hand', 0.2368, 0.8606, -0.0204], ['tmcp', 0.2536, 0.8447, -0.0236]] },
+        pts: [['hand', 0.2203, 0.8956, -0.0191], ['hand', 0.239, 0.8698, -0.0222], ['tmcp', 0.2537, 0.8453, -0.0273]] },
       { n: 'Flexor pollicis brevis', share: 0.3, r: 0.0092, f: 0.85, tp: 0.06, td: 0.15,
-        pts: [['hand', 0.2134, 0.8797, -0.0249], ['hand', 0.2278, 0.8578, -0.0245], ['tmcp', 0.2546, 0.8457, -0.0206]] },
+        pts: [['hand', 0.2084, 0.8913, -0.0228], ['hand', 0.2297, 0.8642, -0.0253], ['tmcp', 0.255, 0.8453, -0.0236]] },
       { n: 'Opponens pollicis', share: 0.3, r: 0.0088, f: 0.85, tp: 0.06, td: 0.2,
-        pts: [['hand', 0.2239, 0.8776, -0.0279], ['hand', 0.2368, 0.8592, -0.0286], ['tmcp', 0.2476, 0.8607, -0.0356]] },
+        pts: [['hand', 0.2202, 0.891, -0.0266], ['hand', 0.2376, 0.8697, -0.0306], ['tmcp', 0.245, 0.8667, -0.0333]] },
     ],
   },
   adductorPollicis: {
@@ -471,7 +481,7 @@ const MUSCLES = {
     clinical: 'In ulnar nerve palsy a sheet of paper held between thumb and index is gripped with the thumb bent: Froment sign.',
     fact: 'Together with the first dorsal interosseous it forms the fleshy web of the thumb.',
     slips: [{ n: 'Adductor pollicis', share: 1, r: 0.011, f: 0.5, tp: 0.08, td: 0.15, out: [0.1, 0, 1],
-      pts: [['hand', 0.2082, 0.8488, -0.0372], ['hand', 0.2271, 0.8393, -0.0337], ['tmcp', 0.2556, 0.8407, -0.0236]] }],
+      pts: [['hand', 0.2021, 0.8557, -0.038], ['hand', 0.2266, 0.8427, -0.0338], ['tmcp', 0.2559, 0.8411, -0.0286]] }],
   },
   hypothenar: {
     name: 'Hypothenar eminence', latin: 'Musculi abductor digiti minimi, flexor digiti minimi brevis, opponens digiti minimi', group: 'Hand · hypothenar (base of the little finger)', region: 'ul',
@@ -486,11 +496,11 @@ const MUSCLES = {
     fact: 'The little finger is the only digit with its own abductor muscle that is clearly visible from the outside.',
     slips: [
       { n: 'Abductor digiti minimi', share: 0.45, r: 0.0088, f: 0.85, tp: 0.06, td: 0.18,
-        pts: [['hand', 0.1955, 0.8858, -0.0229], ['hand', 0.1872, 0.8557, -0.0285], ['mcp3', 0.1636, 0.8309, -0.031]] },
+        pts: [['hand', 0.1894, 0.8964, -0.0171], ['hand', 0.1836, 0.8624, -0.0269], ['mcp3', 0.1728, 0.8363, -0.0297]] },
       { n: 'Flexor digiti minimi brevis', share: 0.3, r: 0.0075, f: 0.85, tp: 0.06, td: 0.18,
-        pts: [['hand', 0.2034, 0.8776, -0.0269], ['hand', 0.1912, 0.8557, -0.0315], ['mcp3', 0.1671, 0.8309, -0.033]] },
+        pts: [['hand', 0.1983, 0.887, -0.0237], ['hand', 0.187, 0.8628, -0.0298], ['mcp3', 0.1767, 0.8353, -0.0322]] },
       { n: 'Opponens digiti minimi', share: 0.25, r: 0.0075, f: 0.85, tp: 0.06, td: 0.18,
-        pts: [['hand', 0.2014, 0.8762, -0.0283], ['hand', 0.1893, 0.8577, -0.0329], ['hand', 0.1831, 0.8385, -0.0398]] },
+        pts: [['hand', 0.1964, 0.885, -0.0247], ['hand', 0.1847, 0.8651, -0.0304], ['hand', 0.1797, 0.8466, -0.0348]] },
     ],
   },
   dorsalInterossei: {
@@ -506,13 +516,13 @@ const MUSCLES = {
     fact: 'DAB and PAD: Dorsal interossei ABduct, Palmar interossei ADduct.',
     slips: [
       { n: 'First dorsal interosseous', share: 0.34, r: 0.0068, f: 0.8, tp: 0.08, td: 0.16, out: [0, 0, -1],
-        pts: [['hand', 0.2278, 0.8671, -0.0454], ['hand', 0.2312, 0.8452, -0.0499], ['mcp0', 0.2425, 0.8209, -0.0564]] },
+        pts: [['hand', 0.2215, 0.8833, -0.0482], ['hand', 0.2247, 0.8537, -0.0533], ['mcp0', 0.2278, 0.8292, -0.0577]] },
       { n: 'Second dorsal interosseous', share: 0.22, r: 0.0055, f: 0.8, tp: 0.08, td: 0.16, out: [0, 0, -1],
-        pts: [['hand', 0.2158, 0.8657, -0.0457], ['hand', 0.2207, 0.8452, -0.0499], ['mcp1', 0.2215, 0.8263, -0.0536]] },
+        pts: [['hand', 0.2089, 0.879, -0.0473], ['hand', 0.2134, 0.8546, -0.0521], ['mcp1', 0.2164, 0.8352, -0.0551]] },
       { n: 'Third dorsal interosseous', share: 0.22, r: 0.0055, f: 0.8, tp: 0.08, td: 0.16, out: [0, 0, -1],
-        pts: [['hand', 0.2053, 0.8657, -0.0457], ['hand', 0.2057, 0.8452, -0.0499], ['mcp1', 0.2055, 0.8263, -0.0536]] },
+        pts: [['hand', 0.1977, 0.8777, -0.0458], ['hand', 0.1979, 0.8551, -0.0501], ['mcp1', 0.1967, 0.8353, -0.0535]] },
       { n: 'Fourth dorsal interosseous', share: 0.22, r: 0.0055, f: 0.8, tp: 0.08, td: 0.16, out: [0, 0, -1],
-        pts: [['hand', 0.1943, 0.8657, -0.0457], ['hand', 0.1947, 0.8452, -0.0499], ['mcp2', 0.1839, 0.8279, -0.0511]] },
+        pts: [['hand', 0.1863, 0.8769, -0.0431], ['hand', 0.1874, 0.8554, -0.0475], ['mcp2', 0.1854, 0.8371, -0.0496]] },
     ],
   },
   pecMajor: {
@@ -530,23 +540,23 @@ const MUSCLES = {
     primary: { joint: 'shoulder', dof: 'abd' },
     slips: [
       { n: 'Clavicular head (medial)', share: 0.108, r: 0.0125, f: 0.36, tp: -0.12, td: 0.14, out: [0.73, 0.12, 0.67],
-        pts: [['thorax', 0.0526, 1.4711, 0.0501], ['thorax', 0.0787, 1.3964, 0.0462], ['hum', 0.179, 1.3595, 0.0156]] },
+        pts: [['clav', 0.0368, 1.4474, 0.0263], ['thorax', 0.0792, 1.4034, 0.0504], ['hum', 0.1891, 1.3557, 0.0143]] },
       { n: 'Clavicular head (lateral)', share: 0.134, r: 0.0125, f: 0.36, tp: -0.12, td: 0.14, out: [0.85, 0.12, 0.51],
-        pts: [['thorax', 0.0949, 1.4723, 0.0498], ['thorax', 0.0897, 1.3964, 0.0349], ['hum', 0.1786, 1.3651, 0.0155]] },
+        pts: [['clav', 0.0765, 1.4539, 0.0062], ['thorax', 0.0904, 1.4043, 0.0385], ['hum', 0.1888, 1.3615, 0.0145]] },
       { n: 'Sternocostal (1st-2nd)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.66, 0.12, 0.74],
-        pts: [['thorax', 0.0032, 1.4149, 0.0624], ['thorax', 0.0428, 1.4407, 0.0108], ['thorax', 0.054, 1.4597, -0.0244], ['hum', 0.1784, 1.3679, 0.0134]] },
+        pts: [['thorax', 0.0033, 1.4205, 0.0675], ['thorax', 0.0447, 1.4621, 0.0093], ['thorax', 0.048, 1.4772, -0.0116], ['hum', 0.1882, 1.3644, 0.0127]] },
       { n: 'Sternocostal (2nd-3rd)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.58, 0.12, 0.81],
-        pts: [['thorax', 0.0039, 1.3948, 0.0757], ['thorax', 0.0597, 1.4075, 0.0475], ['thorax', 0.061, 1.4497, -0.0127], ['hum', 0.178, 1.3736, 0.0133]] },
+        pts: [['thorax', 0.0032, 1.3999, 0.0801], ['thorax', 0.0655, 1.4142, 0.0558], ['thorax', 0.0609, 1.4652, -0.0015], ['hum', 0.1876, 1.3701, 0.0128]] },
       { n: 'Sternocostal (3rd-4th)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.5, 0.12, 0.86],
-        pts: [['thorax', 0.0026, 1.3728, 0.0891], ['thorax', 0.0577, 1.3837, 0.0704], ['thorax', 0.0887, 1.4149, 0.0179], ['hum', 0.1776, 1.3792, 0.0142]] },
+        pts: [['thorax', 0.0022, 1.3764, 0.0912], ['thorax', 0.0582, 1.3901, 0.0716], ['thorax', 0.0895, 1.4229, 0.0241], ['hum', 0.1871, 1.3759, 0.0139]] },
       { n: 'Sternocostal (4th-5th)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.45, 0.12, 0.88],
-        pts: [['thorax', 0.0073, 1.3487, 0.1013], ['thorax', 0.0593, 1.3594, 0.0829], ['thorax', 0.0957, 1.392, 0.0341], ['hum', 0.1772, 1.3848, 0.0151]] },
+        pts: [['thorax', 0.0066, 1.3522, 0.1014], ['thorax', 0.0556, 1.3673, 0.0838], ['thorax', 0.0958, 1.3995, 0.0384], ['hum', 0.1867, 1.3815, 0.0148]] },
       { n: 'Sternocostal (5th-6th)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.44, 0.12, 0.89],
-        pts: [['thorax', 0.0103, 1.3243, 0.1143], ['thorax', 0.0603, 1.3295, 0.1007], ['thorax', 0.1033, 1.3627, 0.0503], ['hum', 0.1768, 1.3904, 0.015]] },
+        pts: [['thorax', 0.0094, 1.3272, 0.1123], ['thorax', 0.0576, 1.3327, 0.1015], ['thorax', 0.1037, 1.3699, 0.0517], ['hum', 0.186, 1.3869, 0.0148]] },
       { n: 'Sternocostal (6th-7th)', share: 0.104, r: 0.014, f: 0.4, tp: -0.14, td: 0.14, out: [0.42, 0.12, 0.9],
-        pts: [['thorax', 0.0117, 1.3035, 0.1241], ['thorax', 0.0703, 1.2975, 0.1148], ['thorax', 0.116, 1.3259, 0.0595], ['hum', 0.1765, 1.3951, 0.0149]] },
+        pts: [['thorax', 0.0108, 1.3049, 0.1222], ['thorax', 0.0681, 1.2986, 0.1108], ['thorax', 0.1164, 1.3331, 0.0572], ['hum', 0.1855, 1.3916, 0.0148]] },
       { n: 'Abdominal part', share: 0.134, r: 0.0125, f: 0.34, tp: -0.1, td: 0.14, out: [0.69, 0.12, 0.71],
-        pts: [['thorax', 0.0821, 1.248, 0.1195], ['thorax', 0.1186, 1.2244, 0.0866], ['hum', 0.1762, 1.3989, 0.0109]] },
+        pts: [['thorax', 0.0728, 1.2314, 0.103], ['thorax', 0.123, 1.2248, 0.0705], ['hum', 0.1847, 1.3955, 0.0111]] },
     ],
   },
   latissimus: {
@@ -564,19 +574,19 @@ const MUSCLES = {
     primary: { joint: 'shoulder', dof: 'abd' },
     slips: [
       { n: 'Thoracic fibres (T7-T8)', share: 0.142, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.73, 0.12, -0.68], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['thorax', 0.0196, 1.2989, -0.1056], ['thorax', 0.1099, 1.3893, -0.0692], ['thorax', 0.1623, 1.2941, -0.039], ['hum', 0.1699, 1.3464, -0.0002]] },
+        pts: [['thorax', 0.0313, 1.289, -0.1037], ['thorax', 0.1118, 1.4081, -0.0638], ['thorax', 0.1743, 1.3027, -0.0399], ['hum', 0.1785, 1.3417, 0.0001]] },
       { n: 'Thoracic fibres (T9-T10)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.71, 0.12, -0.7], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['thorax', 0.0223, 1.2412, -0.0978], ['thorax', 0.1212, 1.3341, -0.0736], ['thorax', 0.1634, 1.3071, -0.0386], ['hum', 0.1692, 1.3558, -0.0004]] },
+        pts: [['thorax', 0.0254, 1.2699, -0.1025], ['thorax', 0.125, 1.3531, -0.0742], ['thorax', 0.176, 1.3184, -0.0353], ['hum', 0.1777, 1.3513, 0.0003]] },
       { n: 'Thoracic fibres (T11-T12)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.71, 0.12, -0.7], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['thorax', 0.0242, 1.1862, -0.0962], ['thorax', 0.1177, 1.276, -0.0774], ['thorax', 0.1641, 1.3202, -0.0385], ['hum', 0.1687, 1.3642, -0.0005]] },
+        pts: [['thorax', 0.0226, 1.1922, -0.115], ['thorax', 0.1207, 1.2938, -0.0863], ['thorax', 0.175, 1.3362, -0.0297], ['hum', 0.177, 1.3599, 0.0006]] },
       { n: 'Lumbar fibres (L1-L2)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.69, 0.12, -0.71], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['L1', 0.0275, 1.1462, -0.0843], ['thorax', 0.0999, 1.2111, -0.0762], ['thorax', 0.1645, 1.3333, -0.0388], ['hum', 0.1681, 1.3726, -0.0007]] },
+        pts: [['L1', 0.027, 1.1488, -0.0878], ['thorax', 0.0964, 1.2301, -0.0933], ['thorax', 0.1747, 1.349, -0.029], ['hum', 0.1762, 1.3686, 0.0008]] },
       { n: 'Lumbar fibres (L3-L4)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.61, 0, -0.79], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['L3', 0.0322, 1.1057, -0.08], ['L2', 0.1088, 1.1273, -0.0645], ['thorax', 0.165, 1.3462, -0.0394], ['hum', 0.1675, 1.3811, -0.0008]] },
+        pts: [['L3', 0.0312, 1.1103, -0.0951], ['L2', 0.1148, 1.1271, -0.0889], ['thorax', 0.1736, 1.3614, -0.0281], ['hum', 0.1754, 1.3772, 0.001]] },
       { n: 'Lumbar fibres (L5, sacrum)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.54, 0, -0.84], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['L4', 0.0441, 1.0698, -0.0857], ['L3', 0.1014, 1.0942, -0.0688], ['thorax', 0.1652, 1.3591, -0.0399], ['hum', 0.167, 1.3886, -0.0009]] },
+        pts: [['L4', 0.0449, 1.0726, -0.0999], ['L3', 0.0896, 1.0918, -0.0836], ['thorax', 0.1732, 1.3734, -0.0274], ['hum', 0.1747, 1.3848, 0.001]] },
       { n: 'Iliac fibres (iliac crest)', share: 0.143, r: 0.0215, f: 0.13, tp: -0.14, td: 0.1, out: [0.46, 0, -0.89], bands: [0, 0.027, 0.054, 0.081, 0.108],
-        pts: [['L5', 0.0652, 1.0523, -0.0892], ['L4', 0.0914, 1.0702, -0.0753], ['thorax', 0.1656, 1.3721, -0.0407], ['hum', 0.1665, 1.3951, -0.0011]] },
+        pts: [['L5', 0.0599, 1.0557, -0.0911], ['L4', 0.0805, 1.073, -0.0822], ['thorax', 0.1767, 1.3829, -0.0285], ['hum', 0.1741, 1.3913, 0.001]] },
     ],
   },
   trapezius: {
@@ -594,25 +604,25 @@ const MUSCLES = {
     primary: { joint: 'shoulder', dof: 'abd' },
     slips: [
       { n: 'Descending (occipital)', share: 0.152, r: 0.0125, f: 0.3, tp: 0.02, td: 0.05, out: [0.25, 0.4, -1],
-        pts: [['head', 0.0131, 1.6611, -0.1216], ['C4', 0.0434, 1.5752, -0.0766], ['thorax', 0.1071, 1.5034, -0.0254], ['thorax', 0.149, 1.4891, -0.002]] },
+        pts: [['head', 0.0131, 1.6389, -0.1188], ['C4', 0.0411, 1.5507, -0.082], ['thorax', 0.0835, 1.4914, -0.0562], ['thorax', 0.11, 1.4775, -0.0785]] },
       { n: 'Descending (nuchal ligament)', share: 0.164, r: 0.0125, f: 0.3, tp: -0.08, td: 0.05, out: [0.25, 0.35, -1],
-        pts: [['C6', 0.0058, 1.5385, -0.0798], ['C4', 0.0626, 1.559, -0.0578], ['thorax', 0.1154, 1.5014, -0.0233], ['thorax', 0.1589, 1.4859, -0.0112]] },
+        pts: [['C6', 0.0055, 1.5182, -0.0866], ['C4', 0.0628, 1.5341, -0.0637], ['thorax', 0.085, 1.486, -0.0591], ['thorax', 0.1199, 1.4747, -0.0907]] },
       { n: 'Transverse (C7)', share: 0.091, r: 0.0135, f: 0.16, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0095, 1.5177, -0.0817], ['thorax', 0.0467, 1.4803, -0.0923], ['scap', 0.0524, 1.4499, -0.1485]] },
+        pts: [['thorax', 0.0037, 1.5116, -0.1042], ['thorax', 0.0645, 1.4948, -0.0881], ['scap', 0.07, 1.4444, -0.1055]] },
       { n: 'Transverse (T1)', share: 0.091, r: 0.0135, f: 0.16, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.007, 1.5094, -0.0948], ['thorax', 0.0628, 1.4781, -0.0921], ['scap', 0.0838, 1.4546, -0.1267]] },
+        pts: [['thorax', 0.0029, 1.4872, -0.1056], ['thorax', 0.073, 1.5022, -0.0773], ['scap', 0.0997, 1.4509, -0.0853]] },
       { n: 'Transverse (T2)', share: 0.091, r: 0.0135, f: 0.16, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0056, 1.4919, -0.1007], ['thorax', 0.0724, 1.4681, -0.0949], ['scap', 0.1013, 1.4618, -0.1149]] },
+        pts: [['thorax', 0.0039, 1.4628, -0.1079], ['thorax', 0.0791, 1.4932, -0.0826], ['scap', 0.119, 1.4583, -0.0746]] },
       { n: 'Transverse (T3)', share: 0.091, r: 0.0135, f: 0.16, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0036, 1.4722, -0.1088], ['thorax', 0.083, 1.4565, -0.0981], ['scap', 0.1174, 1.4692, -0.1029]] },
+        pts: [['thorax', 0.0023, 1.4367, -0.1154], ['thorax', 0.0888, 1.4822, -0.086], ['scap', 0.1357, 1.4656, -0.0627]] },
       { n: 'Ascending (T4-T5)', share: 0.08, r: 0.0165, f: 0.14, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0048, 1.4156, -0.1222], ['thorax', 0.0593, 1.4148, -0.1127], ['scap', 0.0528, 1.4386, -0.147]] },
+        pts: [['thorax', 0.0052, 1.3914, -0.1261], ['thorax', 0.0738, 1.4316, -0.1125], ['scap', 0.0706, 1.4327, -0.1043]] },
       { n: 'Ascending (T6-T7)', share: 0.08, r: 0.0165, f: 0.14, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0033, 1.3309, -0.1201], ['thorax', 0.0609, 1.3793, -0.1175], ['scap', 0.0529, 1.433, -0.147]] },
+        pts: [['thorax', 0.0018, 1.3204, -0.1244], ['thorax', 0.0714, 1.3966, -0.1209], ['scap', 0.0704, 1.4273, -0.1045]] },
       { n: 'Ascending (T8-T9)', share: 0.08, r: 0.0165, f: 0.14, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0052, 1.2558, -0.0983], ['thorax', 0.0604, 1.3456, -0.1197], ['scap', 0.0525, 1.4279, -0.1471]] },
+        pts: [['thorax', 0.0227, 1.2617, -0.098], ['thorax', 0.0727, 1.3621, -0.1293], ['scap', 0.0697, 1.4224, -0.1046]] },
       { n: 'Ascending (T10-T12)', share: 0.08, r: 0.0165, f: 0.14, tp: -0.14, td: 0.08, out: [0.15, 0.1, -1], bands: [0, 0.027, 0.054, 0.081],
-        pts: [['thorax', 0.0038, 1.1864, -0.0957], ['thorax', 0.0562, 1.3115, -0.117], ['scap', 0.0517, 1.4235, -0.1475]] },
+        pts: [['thorax', 0.0042, 1.1965, -0.1144], ['thorax', 0.061, 1.3249, -0.1311], ['scap', 0.069, 1.4178, -0.1047]] },
     ],
   },
   rectusAbdominis: {
@@ -629,13 +639,13 @@ const MUSCLES = {
     primary: { joint: 'trunk', dof: 'flex' },
     slips: [
       { n: 'Upper belly', share: 0.22, r: 0.043, f: 0.2, tp: -0.2, td: -0.45, out: [0, 0.08, 1], bands: [1, 0.973],
-        pts: [['thorax', 0.0499, 1.3273, 0.1037], ['thorax', 0.0545, 1.2986, 0.1148], ['thorax', 0.0535, 1.2662, 0.1169]] },
+        pts: [['thorax', 0.0494, 1.3312, 0.1008], ['thorax', 0.0525, 1.2989, 0.107], ['thorax', 0.0507, 1.2641, 0.0976]] },
       { n: 'Second belly', share: 0.28, r: 0.042, f: 0.2, tp: -0.45, td: -0.45, out: [0, 0.08, 1], bands: [0, 1],
-        pts: [['thorax', 0.0538, 1.2621, 0.1167], ['thorax', 0.0505, 1.2159, 0.1125], ['L1', 0.0504, 1.1726, 0.1019]] },
+        pts: [['thorax', 0.0507, 1.2616, 0.097], ['thorax', 0.059, 1.2091, 0.097], ['L1', 0.0738, 1.1612, 0.0955]] },
       { n: 'Third belly (at the navel)', share: 0.27, r: 0.037, f: 0.2, tp: -0.45, td: -0.45, out: [0, 0.08, 1], bands: [0, 1],
-        pts: [['L1', 0.0494, 1.1704, 0.1008], ['L2', 0.0462, 1.1234, 0.099], ['L4', 0.0421, 1.0798, 0.0964]] },
+        pts: [['L1', 0.0729, 1.1595, 0.0943], ['L2', 0.0726, 1.1214, 0.0887], ['L4', 0.0673, 1.0765, 0.0812]] },
       { n: 'Lower belly', share: 0.23, r: 0.031, f: 0.2, tp: -0.45, td: 0.06, out: [0, 0.08, 1], bands: [0, 0.027],
-        pts: [['L4', 0.042, 1.0777, 0.0953], ['pelvis', 0.0294, 0.9955, 0.0401], ['pelvis', 0.0211, 0.9016, 0.0198]] },
+        pts: [['L4', 0.0665, 1.0743, 0.0797], ['pelvis', 0.0396, 0.9709, 0.043], ['pelvis', 0.024, 0.9019, 0.0205]] },
     ],
   },
   extOblique: {
@@ -652,23 +662,23 @@ const MUSCLES = {
     primary: { joint: 'trunk', dof: 'flex' },
     slips: [
       { n: 'Digitation from rib 5', share: 0.124, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.48, 0, 0.88], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['thorax', 0.1167, 1.3106, 0.0609], ['thorax', 0.0995, 1.2637, 0.1126], ['thorax', 0.085, 1.2094, 0.1151], ['L1', 0.0674, 1.1686, 0.111]] },
+        pts: [['thorax', 0.1178, 1.3164, 0.0561], ['thorax', 0.1005, 1.2615, 0.1074], ['thorax', 0.1145, 1.1872, 0.0914], ['L1', 0.0962, 1.1551, 0.1035]] },
       { n: 'Digitation from rib 6', share: 0.122, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.51, 0, 0.86], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['thorax', 0.1221, 1.2714, 0.0684], ['thorax', 0.1077, 1.2227, 0.1058], ['L1', 0.089, 1.1748, 0.1051], ['L2', 0.0645, 1.1363, 0.108]] },
+        pts: [['thorax', 0.1228, 1.277, 0.0599], ['thorax', 0.1227, 1.2113, 0.0866], ['L1', 0.119, 1.1628, 0.0942], ['L2', 0.0936, 1.1297, 0.097]] },
       { n: 'Digitation from rib 7', share: 0.122, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.52, 0, 0.85], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['thorax', 0.1297, 1.2403, 0.0649], ['L1', 0.117, 1.1882, 0.0946], ['L2', 0.0863, 1.1413, 0.1019], ['L3', 0.0612, 1.1023, 0.1043]] },
+        pts: [['thorax', 0.1318, 1.2462, 0.053], ['L1', 0.1413, 1.1844, 0.074], ['L2', 0.1135, 1.1352, 0.0879], ['L3', 0.0872, 1.1004, 0.0888]] },
       { n: 'Digitation from rib 8', share: 0.122, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.51, 0, 0.86], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['thorax', 0.1357, 1.2133, 0.0439], ['L2', 0.1137, 1.1599, 0.0911], ['L3', 0.0823, 1.1093, 0.0994], ['L4', 0.0581, 1.0693, 0.1014]] },
+        pts: [['thorax', 0.139, 1.2229, 0.0268], ['L2', 0.1415, 1.1559, 0.0715], ['L3', 0.1056, 1.1084, 0.0815], ['L4', 0.0824, 1.0658, 0.0803]] },
       { n: 'Digitation from rib 9', share: 0.122, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.52, 0, 0.86], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['L1', 0.1337, 1.1758, 0.0295], ['L3', 0.1104, 1.1234, 0.088], ['L4', 0.0796, 1.0742, 0.0959], ['L5', 0.0551, 1.0351, 0.0972]] },
+        pts: [['L1', 0.1387, 1.1823, 0.0126], ['L3', 0.1305, 1.1227, 0.0671], ['L4', 0.1011, 1.0728, 0.0721], ['L5', 0.0693, 1.0232, 0.0668]] },
       { n: 'Digitation from rib 10', share: 0.122, r: 0.0135, f: 0.12, tp: -0.12, td: -0.25, out: [0.52, 0, 0.85], bands: [0.5, 0.527, 0.554, 0.581, 0.608, 0.635, 0.662, 0.689, 0.716, 0.743, 0.77, 0.797, 0.824, 0.851, 0.878, 0.905, 0.932, 0.959, 0.986],
-        pts: [['L2', 0.1295, 1.141, 0.0203], ['L3', 0.1066, 1.0898, 0.0836], ['L5', 0.0763, 1.0409, 0.0907], ['pelvis', 0.0485, 1.0085, 0.0537]] },
+        pts: [['L2', 0.1351, 1.1476, -0.0019], ['L3', 0.1229, 1.091, 0.0576], ['L5', 0.0914, 1.0347, 0.062], ['pelvis', 0.0588, 0.9862, 0.0543]] },
       { n: 'Digitation from rib 11', share: 0.117, r: 0.0155, f: 0.2, tp: -0.12, td: 0.02, out: [0.92, 0.12, 0.39],
-        pts: [['L1', 0.1154, 1.133, 0.0028], ['L3', 0.1407, 1.1025, 0.0417], ['pelvis', 0.1397, 1.0445, 0.0031]] },
+        pts: [['L1', 0.1177, 1.1564, -0.0197], ['L3', 0.1458, 1.1059, 0.0117], ['pelvis', 0.1399, 1.0442, 0.003]] },
       { n: 'Digitation from rib 12', share: 0.117, r: 0.0155, f: 0.2, tp: -0.12, td: 0.02, out: [0.82, 0.12, 0.57],
-        pts: [['L1', 0.0875, 1.1501, -0.0123], ['L3', 0.1447, 1.109, 0.0228], ['pelvis', 0.1397, 1.0538, -0.0215]] },
+        pts: [['L1', 0.0899, 1.1554, -0.0337], ['L3', 0.1477, 1.1132, -0.0071], ['pelvis', 0.1393, 1.0543, -0.022]] },
       { n: 'Inguinal ligament', share: 0.032, r: 0.0075, f: 0.45, tp: 0.02, td: 0.02, out: [0.2, 0.3, 1], bands: [0, 0.027, 0.054, 0.081, 0.108, 0.135, 0.162, 0.189, 0.216, 0.243, 0.27, 0.297, 0.324, 0.351, 0.378, 0.405, 0.432, 0.459, 0.486, 0.513, 0.54, 0.567, 0.594, 0.621, 0.648, 0.675, 0.702, 0.729, 0.756, 0.783, 0.81, 0.837, 0.864, 0.891, 0.918, 0.945, 0.972, 0.999],
-        pts: [['pelvis', 0.1214, 1.0098, 0.0355], ['pelvis', 0.0751, 0.9568, 0.0378], ['pelvis', 0.0272, 0.9045, 0.0224]] },
+        pts: [['pelvis', 0.1234, 1.0069, 0.0364], ['pelvis', 0.077, 0.9466, 0.036], ['pelvis', 0.0301, 0.9046, 0.0226]] },
     ],
   },
   erector: {
@@ -686,11 +696,11 @@ const MUSCLES = {
     primary: { joint: 'trunk', dof: 'flex' },
     slips: [
       { n: 'Longissimus', share: 0.5, r: 0.0205, f: 0.85, tp: 0.02, td: 0.04,
-        pts: [['pelvis', 0.0336, 0.999, -0.0967], ['@L5', 0.036, 0.000, -0.060], ['@L4', 0.038, 0.000, -0.060], ['@L3', 0.040, 0.000, -0.058], ['@L2', 0.040, 0.000, -0.058], ['@L1', 0.040, 0.000, -0.057], ['@T9', 0.038, 0.000, -0.050], ['@T4', 0.032, 0.000, -0.040]] },
+        pts: [['pelvis', 0.0335, 0.9984, -0.096], ['@L5', 0.036, 0.000, -0.060], ['@L4', 0.038, 0.000, -0.060], ['@L3', 0.040, 0.000, -0.058], ['@L2', 0.040, 0.000, -0.058], ['@L1', 0.040, 0.000, -0.057], ['@T9', 0.038, 0.000, -0.050], ['@T4', 0.032, 0.000, -0.040]] },
       { n: 'Iliocostalis', share: 0.4, r: 0.0175, f: 0.72, tp: 0.02, td: 0.05,
-        pts: [['pelvis', 0.048, 1.0047, -0.0961], ['@L5', 0.066, 0.000, -0.058], ['@L4', 0.068, 0.000, -0.057], ['@L3', 0.070, 0.000, -0.055], ['@L2', 0.072, 0.000, -0.052], ['@L1', 0.074, 0.000, -0.048], ['@T9', 0.078, 0.000, -0.040], ['@T5', 0.070, 0.000, -0.028]] },
+        pts: [['pelvis', 0.0494, 1.0038, -0.0958], ['@L5', 0.066, 0.000, -0.058], ['@L4', 0.068, 0.000, -0.057], ['@L3', 0.070, 0.000, -0.055], ['@L2', 0.072, 0.000, -0.052], ['@L1', 0.074, 0.000, -0.048], ['@T9', 0.078, 0.000, -0.040], ['@T5', 0.070, 0.000, -0.028]] },
       { n: 'Spinalis', share: 0.1, r: 0.0085, f: 1, tp: 0.03, td: 0.05,
-        pts: [['pelvis', 0.0136, 0.9991, -0.0989], ['@L5', 0.016, 0.000, -0.064], ['@L4', 0.017, 0.000, -0.066], ['@L3', 0.017, 0.000, -0.066], ['@L2', 0.017, 0.000, -0.066], ['@L1', 0.016, 0.000, -0.066], ['@T9', 0.014, 0.000, -0.058], ['@T4', 0.012, 0.000, -0.050]] },
+        pts: [['pelvis', 0.0141, 0.9988, -0.0983], ['@L5', 0.016, 0.000, -0.064], ['@L4', 0.017, 0.000, -0.066], ['@L3', 0.017, 0.000, -0.066], ['@L2', 0.017, 0.000, -0.066], ['@L1', 0.016, 0.000, -0.066], ['@T9', 0.014, 0.000, -0.058], ['@T4', 0.012, 0.000, -0.050]] },
     ],
   },
   // <trunk-new-muscles>
@@ -708,21 +718,21 @@ const MUSCLES = {
     fact: 'Its slips interlock with the external oblique along a zigzag line that boxers and climbers can see on the ribs.',
     slips: [
       { n: 'Slip 1', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.98, 0.12, -0.19],
-        pts: [['thorax', 0.077, 1.4388, -0.0076], ['thorax', 0.0769, 1.4457, -0.021], ['scap', 0.0444, 1.4282, -0.1355]] },
+        pts: [['thorax', 0.0774, 1.4515, 0.0007], ['thorax', 0.0752, 1.4588, -0.0102], ['scap', 0.0629, 1.4219, -0.094]] },
       { n: 'Slip 2', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.9, 0.12, -0.41],
-        pts: [['thorax', 0.1086, 1.3886, 0.0132], ['thorax', 0.1045, 1.4243, -0.0452], ['scap', 0.0444, 1.4282, -0.1355]] },
+        pts: [['thorax', 0.1089, 1.3984, 0.0174], ['thorax', 0.1052, 1.4395, -0.0377], ['scap', 0.0629, 1.4219, -0.094]] },
       { n: 'Slip 3', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.85, 0.12, -0.51],
-        pts: [['thorax', 0.116, 1.3554, 0.0292], ['thorax', 0.1145, 1.3924, -0.0486], ['scap', 0.0436, 1.4118, -0.1375]] },
+        pts: [['thorax', 0.1161, 1.364, 0.0302], ['thorax', 0.1162, 1.4076, -0.0444], ['scap', 0.0622, 1.4056, -0.0959]] },
       { n: 'Slip 4', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.82, 0.12, -0.56],
-        pts: [['thorax', 0.1278, 1.3158, 0.0394], ['thorax', 0.1238, 1.3606, -0.0533], ['scap', 0.0438, 1.3937, -0.1405]] },
+        pts: [['thorax', 0.1285, 1.3238, 0.0358], ['thorax', 0.1255, 1.3782, -0.0505], ['scap', 0.0624, 1.3872, -0.099]] },
       { n: 'Slip 5', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.8, 0.12, -0.59],
-        pts: [['thorax', 0.1322, 1.2762, 0.0489], ['thorax', 0.13, 1.3245, -0.056], ['scap', 0.0436, 1.376, -0.1423]] },
+        pts: [['thorax', 0.1332, 1.2836, 0.0417], ['thorax', 0.1328, 1.3424, -0.0569], ['scap', 0.0623, 1.3695, -0.1012]] },
       { n: 'Slip 6', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.79, 0.12, -0.6],
-        pts: [['thorax', 0.1368, 1.2433, 0.0488], ['thorax', 0.129, 1.2924, -0.0608], ['scap', 0.0489, 1.3572, -0.1444]] },
+        pts: [['thorax', 0.1398, 1.2507, 0.0381], ['thorax', 0.1324, 1.31, -0.0663], ['scap', 0.0675, 1.3509, -0.1036]] },
       { n: 'Slip 7', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.78, 0.12, -0.61],
-        pts: [['thorax', 0.1383, 1.2159, 0.0335], ['thorax', 0.1204, 1.2626, -0.0659], ['scap', 0.0536, 1.3394, -0.1468]] },
+        pts: [['thorax', 0.1416, 1.2267, 0.0167], ['thorax', 0.1233, 1.2791, -0.0755], ['scap', 0.0724, 1.3332, -0.1058]] },
       { n: 'Slip 8', share: 0.125, r: 0.0115, f: 0.26, tp: -0.12, td: 0.1, out: [0.77, 0.12, -0.63],
-        pts: [['L1', 0.134, 1.1749, 0.0326], ['thorax', 0.1109, 1.2322, -0.0707], ['scap', 0.0587, 1.3203, -0.1495]] },
+        pts: [['L1', 0.1397, 1.1814, 0.0147], ['thorax', 0.1124, 1.2519, -0.0838], ['scap', 0.0782, 1.3147, -0.1082]] },
     ],
   },
   internalOblique: {
@@ -739,13 +749,13 @@ const MUSCLES = {
     fact: 'Layers of abdominal muscle whose fibres run in different directions make the wall strong in every direction, the same trick as plywood.',
     slips: [
       { n: 'Posterior fibres', share: 0.25, r: 0.024, f: 0.14, tp: -0.1, td: 0.1, out: [0.7, 0, 0.7], bands: [0.8, 0.827, 0.854, 0.881, 0.908, 0.935, 0.962, 0.989],
-        pts: [['pelvis', 0.1377, 1.049, -0.0257], ['L3', 0.1163, 1.1154, 0.0682], ['L1', 0.0813, 1.1877, 0.0979]] },
+        pts: [['pelvis', 0.137, 1.0496, -0.0257], ['L3', 0.13, 1.1185, 0.0453], ['L1', 0.1043, 1.175, 0.0895]] },
       { n: 'Upper-middle fibres', share: 0.25, r: 0.024, f: 0.14, tp: -0.1, td: 0.1, out: [0.7, 0, 0.7], bands: [0.8, 0.827, 0.854, 0.881, 0.908, 0.935, 0.962, 0.989],
-        pts: [['pelvis', 0.1337, 1.0441, -0.0267], ['L4', 0.1131, 1.0846, 0.0646], ['L3', 0.067, 1.1117, 0.0936]] },
+        pts: [['pelvis', 0.1332, 1.0444, -0.0267], ['L4', 0.1238, 1.0876, 0.0371], ['L3', 0.09, 1.1117, 0.0787]] },
       { n: 'Lower-middle fibres', share: 0.25, r: 0.024, f: 0.14, tp: -0.1, td: 0.1, out: [0.7, 0, 0.7], bands: [0.8, 0.827, 0.854, 0.881, 0.908, 0.935, 0.962, 0.989],
-        pts: [['pelvis', 0.1255, 1.0302, -0.0036], ['L4', 0.1, 1.0519, 0.0666], ['L4', 0.0616, 1.0525, 0.0878]] },
+        pts: [['pelvis', 0.126, 1.0298, -0.0033], ['L4', 0.1103, 1.0516, 0.0409], ['L4', 0.0789, 1.0478, 0.0629]] },
       { n: 'Lower fibres', share: 0.25, r: 0.024, f: 0.14, tp: -0.1, td: 0.1, out: [0.7, 0, 0.7], bands: [0.8, 0.827, 0.854, 0.881, 0.908, 0.935, 0.962, 0.989],
-        pts: [['pelvis', 0.1113, 1.0156, 0.0135], ['pelvis', 0.0825, 1.0092, 0.0339], ['pelvis', 0.0503, 0.9938, 0.0393]] },
+        pts: [['pelvis', 0.1137, 1.0141, 0.0156], ['pelvis', 0.0901, 1.0031, 0.0381], ['pelvis', 0.0586, 0.9765, 0.0399]] },
     ],
   },
   rhomboids: {
@@ -762,13 +772,13 @@ const MUSCLES = {
     fact: 'Named for their shape: a rhombus is an oblique-angled parallelogram.',
     slips: [
       { n: 'Rhomboid minor', share: 0.18, r: 0.0125, f: 0.2, tp: -0.1, td: -0.1, out: [0.2, 0, -1], bands: [0, 0.027, 0.054],
-        pts: [['thorax', 0.0095, 1.5168, -0.0762], ['thorax', 0.0442, 1.4728, -0.091], ['scap', 0.0455, 1.4279, -0.142]] },
+        pts: [['thorax', 0.0038, 1.5104, -0.0981], ['thorax', 0.0618, 1.4922, -0.0842], ['scap', 0.063, 1.4221, -0.1002]] },
       { n: 'Rhomboid major (upper)', share: 0.27, r: 0.0125, f: 0.2, tp: -0.1, td: -0.1, out: [0.2, 0, -1], bands: [0, 0.027, 0.054],
-        pts: [['thorax', 0.005, 1.4941, -0.0948], ['thorax', 0.0447, 1.4355, -0.1042], ['scap', 0.044, 1.4012, -0.1459]] },
+        pts: [['thorax', 0.004, 1.4617, -0.1032], ['thorax', 0.0564, 1.4453, -0.1049], ['scap', 0.0618, 1.3952, -0.1036]] },
       { n: 'Rhomboid major (middle)', share: 0.28, r: 0.0125, f: 0.2, tp: -0.1, td: -0.1, out: [0.2, 0, -1], bands: [0, 0.027, 0.054],
-        pts: [['thorax', 0.0029, 1.4748, -0.1033], ['thorax', 0.0465, 1.3931, -0.1125], ['scap', 0.0443, 1.3728, -0.1495]] },
+        pts: [['thorax', 0.0024, 1.435, -0.111], ['thorax', 0.0546, 1.3989, -0.1156], ['scap', 0.0628, 1.3665, -0.1076]] },
       { n: 'Rhomboid major (lower)', share: 0.27, r: 0.0125, f: 0.2, tp: -0.1, td: -0.1, out: [0.2, 0, -1], bands: [0, 0.027, 0.054],
-        pts: [['thorax', 0.0043, 1.4408, -0.1145], ['thorax', 0.0557, 1.3407, -0.115], ['scap', 0.0531, 1.3421, -0.1535]] },
+        pts: [['thorax', 0.0046, 1.4071, -0.1172], ['thorax', 0.061, 1.351, -0.1232], ['scap', 0.0714, 1.3362, -0.1116]] },
     ],
   },
   // </trunk-new-muscles>
@@ -786,9 +796,9 @@ const MUSCLES = {
     primary: { joint: 'neck', dof: 'flex' },
     slips: [
       { n: 'Sternal head', share: 0.55, r: 0.012, f: 0.33, tp: 0.1, td: 0.08, out: [0.75, 0, 0.65],
-        pts: [['thorax', 0.0136, 1.4516, 0.0206], ['thorax', 0.0294, 1.4939, 0.0214], ['@C4', 0.042, 0, 0.03], ['head', 0.0631, 1.6097, -0.0335], ['head', 0.0565, 1.6412, -0.0364]] },
+        pts: [['thorax', 0.0101, 1.4599, 0.0335], ['thorax', 0.0039, 1.4755, -0.0005], ['@C4', 0.042, 0, 0.03], ['head', 0.0617, 1.5881, -0.03], ['head', 0.0562, 1.6191, -0.0335]] },
       { n: 'Clavicular head', share: 0.45, r: 0.011, f: 0.35, tp: 0.08, td: 0.08, out: [0.9, 0, 0.4],
-        pts: [['thorax', 0.0516, 1.4805, 0.0514], ['thorax', 0.0559, 1.5096, 0.0254], ['@C4', 0.048, 0, 0.016], ['head', 0.0653, 1.6115, -0.0388], ['head', 0.0576, 1.643, -0.0411]] },
+        pts: [['clav', 0.033, 1.4615, 0.0274], ['thorax', 0.0543, 1.4953, 0.0098], ['@C4', 0.048, 0, 0.016], ['head', 0.0638, 1.5897, -0.0353], ['head', 0.0573, 1.6209, -0.0383]] },
     ],
   },
   splenius: {
@@ -804,7 +814,7 @@ const MUSCLES = {
     fact: 'The head\'s centre of mass sits in front of the atlanto-occipital joint, so these muscles are always slightly on.',
     primary: { joint: 'neck', dof: 'flex' },
     slips: [{ n: 'Splenius capitis', share: 1, r: 0.011, f: 0.55, tp: 0.04, td: 0.08, out: [0.3, 0, -1],
-      pts: [['thorax', 0.0074, 1.5135, -0.0683], ['@C4', 0.022, 0, -0.036], ['head', 0.046, 1.6514, -0.091]] }],
+      pts: [['thorax', 0.0049, 1.4942, -0.083], ['@C4', 0.022, 0, -0.036], ['head', 0.0457, 1.6292, -0.0883]] }],
   },
   masseter: {
     name: 'Masseter', latin: 'Musculus masseter', group: 'Muscles of mastication · superficial', region: 'head',
@@ -820,9 +830,9 @@ const MUSCLES = {
     fact: 'For its weight it is one of the strongest muscles in the body: molar bite forces reach 500–700 N.',
     slips: [
       { n: 'Superficial part', share: 0.62, r: 0.016, f: 0.36, tp: 0.06, td: 0.1, out: [1, 0, 0.15],
-        pts: [['head', 0.063, 1.6446, 0.0266], ['head', 0.0538, 1.624, 0.0128], ['head', 0.046, 1.5982, 0.0001]] },
+        pts: [['head', 0.062, 1.6225, 0.0289], ['head', 0.0533, 1.6019, 0.0153], ['head', 0.0457, 1.5761, 0.0028]] },
       { n: 'Deep part', share: 0.38, r: 0.0105, f: 0.5, tp: 0.05, td: 0.08, out: [1, 0, 0],
-        pts: [['head', 0.0669, 1.6528, 0.0055], ['head', 0.0527, 1.6358, 0.0021], ['head', 0.0487, 1.6173, -0.0031]] },
+        pts: [['head', 0.0659, 1.6309, 0.0077], ['head', 0.0523, 1.6137, 0.0045], ['head', 0.0485, 1.5953, -0.0005]] },
     ],
   },
   temporalis: {
@@ -839,11 +849,11 @@ const MUSCLES = {
     fact: 'The zygomatic arch is a bony handle it slides under, which is why the cheekbone flares out to the side.',
     slips: [
       { n: 'Anterior fibres', share: 0.4, r: 0.017, f: 0.24, tp: 0.04, td: 0.22, out: [1, 0, 0.35],
-        pts: [['head', 0.0649, 1.7228, 0.0242], ['head', 0.0503, 1.6875, 0.0241], ['head', 0.0526, 1.6611, 0.0253], ['head', 0.0472, 1.6388, 0.0253]] },
+        pts: [['head', 0.0644, 1.7007, 0.0267], ['head', 0.0501, 1.6654, 0.0267], ['head', 0.0521, 1.639, 0.0277], ['head', 0.047, 1.6168, 0.0279]] },
       { n: 'Middle fibres', share: 0.35, r: 0.018, f: 0.22, tp: 0.04, td: 0.24, out: [1, 0, 0],
-        pts: [['head', 0.0721, 1.7361, -0.0201], ['head', 0.0666, 1.6913, 0.0011], ['head', 0.0548, 1.6627, 0.0158], ['head', 0.0472, 1.6388, 0.0242]] },
+        pts: [['head', 0.0717, 1.7142, -0.0175], ['head', 0.0661, 1.6691, 0.0037], ['head', 0.0543, 1.6406, 0.0183], ['head', 0.047, 1.6168, 0.0268]] },
       { n: 'Posterior fibres', share: 0.25, r: 0.016, f: 0.22, tp: 0.04, td: 0.26, out: [1, 0, -0.2],
-        pts: [['head', 0.0752, 1.7087, -0.0675], ['head', 0.0736, 1.682, -0.0241], ['head', 0.0581, 1.6643, 0.0064], ['head', 0.0472, 1.6388, 0.0232]] },
+        pts: [['head', 0.0749, 1.6869, -0.0651], ['head', 0.0731, 1.6599, -0.0216], ['head', 0.0576, 1.6422, 0.0088], ['head', 0.047, 1.6167, 0.0258]] },
     ],
   },
   // <head-neck-new-muscles>
@@ -861,7 +871,7 @@ const MUSCLES = {
     fact: 'The phrenic nerve, which drives the diaphragm, lies on its front surface: a landmark surgeons look for before cutting anything here.',
     slips: [
       { n: 'Scalenus anterior', share: 1, r: 0.0065, f: 0.75, tp: 0.06, td: 0.12,
-        pts: [['@C3', 0.024, 0, 0.004], ['@C5', 0.029, 0, 0.016], ['@C7', 0.035, 0, 0.04], ['thorax', 0.0399, 1.469, -0.0307]] },
+        pts: [['@C3', 0.024, 0, 0.004], ['@C5', 0.029, 0, 0.016], ['@C7', 0.035, 0, 0.04], ['thorax', 0.0368, 1.49, -0.0312]] },
     ],
   },
   scaleneMiddle: {
@@ -878,7 +888,7 @@ const MUSCLES = {
     fact: 'Scalene means "uneven-sided": the three scalenes together make a lopsided triangle on the side of the neck.',
     slips: [
       { n: 'Scalenus medius', share: 1, r: 0.007, f: 0.75, tp: 0.05, td: 0.1,
-        pts: [['@C2', 0.026, 0, -0.008], ['@C4', 0.032, 0, -0.016], ['@C6', 0.04, 0, -0.016], ['thorax', 0.0531, 1.4518, -0.0122]] },
+        pts: [['@C2', 0.026, 0, -0.008], ['@C4', 0.032, 0, -0.016], ['@C6', 0.04, 0, -0.016], ['thorax', 0.0579, 1.4548, -0.0147]] },
     ],
   },
   scalenePosterior: {
@@ -895,7 +905,7 @@ const MUSCLES = {
     fact: 'The scalenes fire with every quiet breath, not only when you are out of breath: they are true muscles of breathing.',
     slips: [
       { n: 'Scalenus posterior', share: 1, r: 0.0055, f: 0.75, tp: 0.05, td: 0.12,
-        pts: [['@C4', 0.03, 0, -0.024], ['@C6', 0.046, 0, -0.025], ['thorax', 0.0764, 1.4591, -0.03], ['thorax', 0.0825, 1.4509, -0.0373]] },
+        pts: [['@C4', 0.03, 0, -0.024], ['@C6', 0.046, 0, -0.025], ['thorax', 0.0593, 1.4554, -0.022], ['thorax', 0.0833, 1.4644, -0.028]] },
     ],
   },
   levatorScapulae: {
@@ -912,7 +922,7 @@ const MUSCLES = {
     fact: 'Its slips twist round each other like a rope, so the fibres from the atlas end lowest on the scapula.',
     slips: [
       { n: 'Levator scapulae', share: 1, r: 0.0085, f: 0.7, tp: 0.06, td: 0.08,
-        pts: [['@C1', 0.03, 0, -0.006], ['@C3', 0.036, 0, -0.02], ['@C6', 0.05, 0, -0.04], ['scap', 0.0546, 1.4615, -0.1364]] },
+        pts: [['@C1', 0.03, 0, -0.006], ['@C3', 0.036, 0, -0.02], ['@C6', 0.05, 0, -0.04], ['scap', 0.0718, 1.4568, -0.0937]] },
     ],
   },
   semispinalisCapitis: {
@@ -930,7 +940,7 @@ const MUSCLES = {
     primary: { joint: 'neck', dof: 'flex' },
     slips: [
       { n: 'Semispinalis capitis', share: 1, r: 0.0085, f: 0.65, tp: 0.03, td: 0.08, out: [0.35, 0, -1], bands: [0.42],
-        pts: [['@T2', 0.02, 0, -0.04], ['@C7', 0.016, 0, -0.036], ['@C4', 0.013, 0, -0.03], ['@C1', 0.017, 0.006, -0.047], ['head', 0.0197, 1.6514, -0.1075]] },
+        pts: [['@T2', 0.02, 0, -0.04], ['@C7', 0.016, 0, -0.036], ['@C4', 0.013, 0, -0.03], ['@C1', 0.017, 0.006, -0.047], ['head', 0.0195, 1.6291, -0.1048]] },
     ],
   },
   sternohyoid: {
@@ -947,7 +957,7 @@ const MUSCLES = {
     fact: 'The strap muscles help set the pitch of the voice by moving the larynx up and down.',
     slips: [
       { n: 'Sternohyoid', share: 1, r: 0.0055, f: 0.4, tp: 0.03, td: 0.06, out: [0.25, 0, 1],
-        pts: [['thorax', 0.0286, 1.4595, -0.0185], ['@C6', 0.012, 0, 0.062], ['@C5', 0.01, 0, 0.057], ['@C3', 0.006, -0.0123, 0.0433]] },
+        pts: [['thorax', 0.0155, 1.4807, -0.0066], ['@C6', 0.012, 0, 0.062], ['@C5', 0.01, 0, 0.057], ['@C3', 0.006, -0.0123, 0.0433]] },
     ],
   },
   omohyoid: {
@@ -964,9 +974,9 @@ const MUSCLES = {
     fact: 'It divides the posterior triangle of the neck into a larger occipital triangle and a small subclavian triangle.',
     slips: [
       { n: 'Inferior belly', share: 0.5, r: 0.0045, f: 0.5, tp: 0.04, td: 0.22, out: [0.15, 1, 0.3],
-        pts: [['scap', 0.0991, 1.466, -0.1318], ['thorax', 0.1075, 1.4835, -0.0136], ['thorax', 0.0787, 1.4931, 0.0137], ['thorax', 0.049, 1.5053, 0.019]] },
+        pts: [['scap', 0.1174, 1.4615, -0.0907], ['thorax', 0.0848, 1.4711, -0.0427], ['thorax', 0.0726, 1.4906, -0.0163], ['thorax', 0.047, 1.4934, 0.0096]] },
       { n: 'Superior belly', share: 0.5, r: 0.0045, f: 0.5, tp: 0.18, td: 0.05, out: [0.4, 0, 1],
-        pts: [['thorax', 0.049, 1.5053, 0.019], ['@C5', 0.022, 0, 0.053], ['@C3', 0.013, -0.0133, 0.0413]] },
+        pts: [['thorax', 0.047, 1.4934, 0.0096], ['@C5', 0.022, 0, 0.053], ['@C3', 0.013, -0.0133, 0.0413]] },
     ],
   },
   digastric: {
@@ -983,9 +993,9 @@ const MUSCLES = {
     fact: 'Digastric means "two bellies"; the name was later used for every muscle built this way.',
     slips: [
       { n: 'Posterior belly', share: 0.5, r: 0.0055, f: 0.8, tp: 0.1, td: 0.24,
-        pts: [['head', 0.0472, 1.6364, -0.036], ['head', 0.0396, 1.5967, -0.017], ['@C3', 0.015, -0.0113, 0.0413]] },
+        pts: [['head', 0.0469, 1.6143, -0.0331], ['head', 0.0396, 1.5746, -0.0136], ['@C3', 0.015, -0.0113, 0.0413]] },
       { n: 'Anterior belly', share: 0.5, r: 0.0055, f: 0.7, tp: 0.12, td: 0.08,
-        pts: [['@C3', 0.014, -0.0113, 0.0433], ['head', 0.0133, 1.5687, 0.044], ['head', 0.0089, 1.5712, 0.0535]] },
+        pts: [['@C3', 0.014, -0.0113, 0.0433], ['head', 0.0132, 1.5463, 0.0469], ['head', 0.0087, 1.5488, 0.0562]] },
     ],
   },
   mylohyoid: {
@@ -1002,11 +1012,11 @@ const MUSCLES = {
     fact: 'Its name comes from the Greek for a mill (mylos), meaning the molars: it starts just below the molar teeth.',
     slips: [
       { n: 'Anterior fibres', share: 0.3, r: 0.0085, f: 0.2, tp: -0.3, td: -0.1, out: [0.25, -1, 0.15],
-        pts: [['head', 0.0133, 1.5854, 0.0418], ['head', 0.0078, 1.5783, 0.0391], ['head', 0.0012, 1.5739, 0.039]] },
+        pts: [['head', 0.0134, 1.5633, 0.0445], ['head', 0.008, 1.5561, 0.0418], ['head', 0.0013, 1.5516, 0.0417]] },
       { n: 'Middle fibres', share: 0.35, r: 0.0095, f: 0.2, tp: -0.3, td: -0.1, out: [0.35, -1, 0],
-        pts: [['head', 0.0275, 1.5914, 0.023], ['head', 0.0144, 1.5797, 0.0266], ['head', 0.0012, 1.5725, 0.0301]] },
+        pts: [['head', 0.0275, 1.5692, 0.0257], ['head', 0.0148, 1.5574, 0.0295], ['head', 0.0013, 1.55, 0.0327]] },
       { n: 'Posterior fibres (to the hyoid)', share: 0.35, r: 0.0085, f: 0.2, tp: -0.3, td: 0.05, out: [0.45, -1, -0.15],
-        pts: [['head', 0.0363, 1.6008, 0.0073], ['head', 0.0221, 1.5825, 0.0124], ['@C3', 0.008, -0.0103, 0.0413]] },
+        pts: [['head', 0.0364, 1.5786, 0.01], ['head', 0.0225, 1.56, 0.0155], ['@C3', 0.008, -0.0103, 0.0413]] },
     ],
   },
   platysma: {
@@ -1061,9 +1071,9 @@ const MUSCLES = {
     fact: 'Botulinum toxin injections for forehead lines work by weakening this muscle.',
     slips: [
       { n: 'Medial part', share: 0.5, r: 0.0135, f: 0.12, tp: -0.4, td: -0.3, out: [0.1, 0.25, 1],
-        pts: [['head', 0.014, 1.7633, 0.0442], ['head', 0.0141, 1.7337, 0.0659], ['head', 0.0144, 1.7055, 0.0708]] },
+        pts: [['head', 0.0139, 1.7414, 0.0467], ['head', 0.0139, 1.7117, 0.0684], ['head', 0.0142, 1.6833, 0.0734]] },
       { n: 'Lateral part', share: 0.5, r: 0.0135, f: 0.12, tp: -0.4, td: -0.3, out: [0.55, 0.25, 0.8],
-        pts: [['head', 0.0393, 1.7504, 0.0412], ['head', 0.0393, 1.7268, 0.0599], ['head', 0.0372, 1.7036, 0.0634]] },
+        pts: [['head', 0.0392, 1.7285, 0.0437], ['head', 0.039, 1.7046, 0.0625], ['head', 0.0369, 1.6813, 0.066]] },
     ],
   },
   occipitalis: {
@@ -1080,7 +1090,7 @@ const MUSCLES = {
     fact: 'People who can wiggle their scalp are contracting frontalis and occipitalis in turn.',
     slips: [
       { n: 'Occipitalis', share: 1, r: 0.0135, f: 0.12, tp: -0.3, td: -0.4, out: [0.35, 0.1, -1],
-        pts: [['head', 0.0328, 1.667, -0.1161], ['head', 0.0361, 1.685, -0.1213], ['head', 0.036, 1.705, -0.1292]] },
+        pts: [['head', 0.0325, 1.645, -0.1135], ['head', 0.0358, 1.6629, -0.1186], ['head', 0.0357, 1.683, -0.1266]] },
     ],
   },
   orbicularisOculi: {
@@ -1097,9 +1107,9 @@ const MUSCLES = {
     fact: 'A genuine (Duchenne) smile tightens its outer ring and makes crow\'s feet; a polite smile usually does not.',
     slips: [
       { n: 'Upper arc', share: 0.5, r: 0.0065, f: 0.3, tp: -0.3, td: -0.3, out: [0.25, 0.3, 1],
-        pts: [['head', 0.01, 1.6748, 0.064], ['head', 0.0127, 1.6866, 0.0647], ['head', 0.0204, 1.6954, 0.0675], ['head', 0.0308, 1.6983, 0.0664], ['head', 0.0413, 1.6947, 0.0607], ['head', 0.0489, 1.6853, 0.0529], ['head', 0.0517, 1.6732, 0.0477]] },
+        pts: [['head', 0.0096, 1.6526, 0.0665], ['head', 0.0124, 1.6645, 0.0673], ['head', 0.0199, 1.6731, 0.0701], ['head', 0.0302, 1.6758, 0.0691], ['head', 0.0404, 1.6721, 0.0634], ['head', 0.0479, 1.663, 0.0555], ['head', 0.0508, 1.6509, 0.0502]] },
       { n: 'Lower arc', share: 0.5, r: 0.0065, f: 0.3, tp: -0.3, td: -0.3, out: [0.25, -0.2, 1],
-        pts: [['head', 0.01, 1.6748, 0.064], ['head', 0.0128, 1.6631, 0.0608], ['head', 0.0205, 1.6542, 0.0512], ['head', 0.0309, 1.6507, 0.0456], ['head', 0.0413, 1.6534, 0.0433], ['head', 0.049, 1.6616, 0.0447], ['head', 0.0517, 1.6731, 0.0462]] },
+        pts: [['head', 0.0096, 1.6526, 0.0665], ['head', 0.0125, 1.641, 0.0633], ['head', 0.0201, 1.632, 0.0539], ['head', 0.0308, 1.6285, 0.0483], ['head', 0.0409, 1.6312, 0.0459], ['head', 0.0487, 1.6395, 0.0472], ['head', 0.0508, 1.6509, 0.0487]] },
     ],
   },
   orbicularisOris: {
@@ -1116,9 +1126,9 @@ const MUSCLES = {
     fact: 'It is not a true circle: most of its fibres come from the muscles that converge on the corners of the mouth.',
     slips: [
       { n: 'Upper lip part', share: 0.5, r: 0.0055, f: 0.5, tp: -0.3, td: -0.2, out: [0.3, 0.2, 1],
-        pts: [['head', 0.0001, 1.6176, 0.0773], ['head', 0.0132, 1.6155, 0.0707], ['head', 0.0231, 1.6104, 0.0567], ['head', 0.0302, 1.6033, 0.0419]] },
+        pts: [['head', -0.0001, 1.5951, 0.0797], ['head', 0.0128, 1.5934, 0.0731], ['head', 0.0229, 1.5884, 0.059], ['head', 0.0301, 1.5813, 0.0443]] },
       { n: 'Lower lip part', share: 0.5, r: 0.0055, f: 0.5, tp: -0.3, td: -0.2, out: [0.3, -0.2, 1],
-        pts: [['head', 0.0001, 1.5942, 0.0774], ['head', 0.0133, 1.5943, 0.0708], ['head', 0.0231, 1.5972, 0.0568], ['head', 0.0302, 1.6033, 0.0419]] },
+        pts: [['head', -0.0001, 1.5717, 0.0801], ['head', 0.0129, 1.572, 0.0734], ['head', 0.023, 1.5751, 0.0593], ['head', 0.0301, 1.5813, 0.0443]] },
     ],
   },
   zygomaticusMajor: {
@@ -1135,7 +1145,7 @@ const MUSCLES = {
     fact: 'A muscle split in two (a bifid zygomaticus major) is thought to be what makes cheek dimples.',
     slips: [
       { n: 'Zygomaticus major', share: 1, r: 0.004, f: 0.5, tp: 0.03, td: -0.06, out: [0.7, 0, 0.8],
-        pts: [['head', 0.0494, 1.6412, 0.0466], ['head', 0.0456, 1.6295, 0.0456], ['head', 0.0379, 1.616, 0.0448], ['head', 0.0302, 1.6033, 0.0419]] },
+        pts: [['head', 0.0485, 1.6188, 0.0491], ['head', 0.0448, 1.6071, 0.0479], ['head', 0.0374, 1.5938, 0.0471], ['head', 0.0301, 1.5813, 0.0443]] },
     ],
   },
   buccinator: {
@@ -1152,7 +1162,7 @@ const MUSCLES = {
     fact: 'Its name is Latin for "trumpeter".',
     slips: [
       { n: 'Buccinator', share: 1, r: 0.0095, f: 0.2, tp: -0.2, td: -0.06, out: [1, 0, 0.3],
-        pts: [['head', 0.0379, 1.6109, 0.0083], ['head', 0.0423, 1.6094, 0.0243], ['head', 0.0401, 1.6065, 0.039], ['head', 0.0302, 1.6033, 0.0419]] },
+        pts: [['head', 0.0379, 1.5888, 0.011], ['head', 0.0421, 1.5873, 0.0268], ['head', 0.0397, 1.5844, 0.0414], ['head', 0.0301, 1.5813, 0.0443]] },
     ],
   },
   // </head-neck-new-muscles>
@@ -1171,11 +1181,11 @@ const MUSCLES = {
     primary: { joint: 'hip', dof: 'flex' },
     slips: [
       { n: 'Upper fibres', share: 0.3, r: 0.026, f: 0.55, tp: 0.02, td: 0.12, out: [0.4, 0, -1],
-        pts: [['pelvis', 0.0473, 1.0579, -0.0823], ['pelvis', 0.1001, 0.9902, -0.1029], ['fem', 0.1427, 0.8596, -0.0578]] },
+        pts: [['pelvis', 0.0489, 1.055, -0.0775], ['pelvis', 0.092, 1, -0.1109], ['fem', 0.1383, 0.8505, -0.0509]] },
       { n: 'Middle fibres', share: 0.42, r: 0.03, f: 0.55, tp: 0.02, td: 0.12, out: [0.3, -0.1, -1],
-        pts: [['pelvis', 0.0249, 1.0002, -0.1067], ['pelvis', 0.0852, 0.939, -0.1302], ['fem', 0.1353, 0.8344, -0.0637]] },
+        pts: [['pelvis', 0.0271, 0.9992, -0.1061], ['pelvis', 0.0778, 0.9523, -0.1374], ['fem', 0.131, 0.8247, -0.0549]] },
       { n: 'Lower fibres', share: 0.28, r: 0.025, f: 0.55, tp: 0.02, td: 0.12, out: [0.2, -0.3, -1],
-        pts: [['pelvis', 0.0149, 0.9311, -0.098], ['pelvis', 0.0691, 0.8867, -0.1311], ['fem', 0.1242, 0.8143, -0.0597]] },
+        pts: [['pelvis', 0.0152, 0.9314, -0.0981], ['pelvis', 0.0613, 0.9045, -0.1313], ['fem', 0.1205, 0.8047, -0.0489]] },
     ],
   },
   gluteusMed: {
@@ -1192,9 +1202,9 @@ const MUSCLES = {
     primary: { joint: 'hip', dof: 'abd' },
     slips: [
       { n: 'Anterior fibres', share: 0.5, r: 0.022, f: 0.6, tp: 0.02, td: 0.15, out: [1, 0, 0.1],
-        pts: [['pelvis', 0.1293, 1.0376, -0.01], ['fem', 0.1519, 0.918, -0.042]] },
+        pts: [['pelvis', 0.1296, 1.0373, -0.0102], ['fem', 0.1477, 0.9104, -0.0379]] },
       { n: 'Posterior fibres', share: 0.5, r: 0.022, f: 0.6, tp: 0.02, td: 0.15, out: [1, 0, -0.4],
-        pts: [['pelvis', 0.1109, 1.0557, -0.046], ['fem', 0.1508, 0.915, -0.052]] },
+        pts: [['pelvis', 0.1107, 1.0561, -0.0461], ['fem', 0.1456, 0.9062, -0.0483]] },
     ],
   },
   iliopsoas: {
@@ -1211,9 +1221,9 @@ const MUSCLES = {
     primary: { joint: 'hip', dof: 'flex' },
     slips: [
       { n: 'Psoas major', share: 0.5, r: 0.018, f: 0.85, tp: 0.02, td: 0.18,
-        pts: [['@L1', 0.03, 0, 0.0], ['@L3', 0.042, 0, 0.012], ['pelvis', 0.0632, 0.9794, 0.0055], ['pelvis', 0.0778, 0.9263, 0.0046], ['fem', 0.0983, 0.8516, -0.0438]] },
+        pts: [['@L1', 0.03, 0, 0.0], ['@L3', 0.042, 0, 0.012], ['pelvis', 0.0681, 0.9729, 0.0093], ['pelvis', 0.0774, 0.937, 0.008], ['fem', 0.0949, 0.8421, -0.0321]] },
       { n: 'Iliacus', share: 0.5, r: 0.019, f: 0.45, tp: 0.02, td: 0.2, out: [1, 0, 0.4],
-        pts: [['pelvis', 0.1043, 1.0211, -0.0099], ['pelvis', 0.0835, 0.9335, 0.0064], ['fem', 0.0983, 0.8516, -0.0438]] },
+        pts: [['pelvis', 0.1069, 1.0188, -0.0073], ['pelvis', 0.0831, 0.938, 0.0085], ['fem', 0.0949, 0.8421, -0.0321]] },
     ],
   },
   rectusFemoris: {
@@ -1230,7 +1240,7 @@ const MUSCLES = {
     fact: 'Being two-joint, it works best when the hip is extended (it is stretched).',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Rectus femoris', share: 1, r: 0.022, f: 0.8, tp: 0.06, td: 0.32,
-      pts: [['pelvis', 0.107, 0.9721, 0.0245], ['fem', 0.0997, 0.7489, 0.0285], ['fem', 0.0804, 0.5627, 0.0152], ['tib', 0.0698, 0.525, 0.0121], ['tib', 0.0708, 0.4259, 0.0004]] }],
+      pts: [['pelvis', 0.1085, 0.9661, 0.0243], ['fem', 0.1047, 0.7448, 0.0449], ['fem', 0.0881, 0.559, 0.0409], ['tib', 0.0816, 0.4755, 0.0192], ['tib', 0.0876, 0.4164, 0.0164]] }],
   },
   vastusLat: {
     name: 'Vastus lateralis', latin: 'Musculus vastus lateralis', group: 'Thigh · anterior compartment (quadriceps)', region: 'll',
@@ -1245,7 +1255,7 @@ const MUSCLES = {
     fact: 'It is often the largest single muscle head in the leg by volume.',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Vastus lateralis', share: 1, r: 0.03, f: 0.72, tp: 0.02, td: 0.25,
-      pts: [['fem', 0.1438, 0.8797, -0.0379], ['fem', 0.1349, 0.6986, -0.0173], ['fem', 0.1, 0.5728, 0.0071], ['tib', 0.0768, 0.5281, 0.012], ['tib', 0.0708, 0.4259, 0.0004]] }],
+      pts: [['fem', 0.1409, 0.8726, -0.0312], ['fem', 0.1373, 0.6924, -0.0019], ['fem', 0.107, 0.5684, 0.0307], ['tib', 0.0883, 0.4776, 0.0202], ['tib', 0.0876, 0.4164, 0.0164]] }],
   },
   vastusMed: {
     name: 'Vastus medialis', latin: 'Musculus vastus medialis', group: 'Thigh · anterior compartment (quadriceps)', region: 'll',
@@ -1260,7 +1270,7 @@ const MUSCLES = {
     fact: 'It wastes quickly after knee surgery, so rehab starts with "quad sets" in the first days.',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Vastus medialis', share: 1, r: 0.026, f: 0.8, tp: 0.02, td: 0.2,
-      pts: [['fem', 0.0885, 0.8193, -0.0277], ['fem', 0.0566, 0.6382, -0.0061], ['fem', 0.0594, 0.5627, 0.0082], ['tib', 0.0628, 0.5281, 0.012], ['tib', 0.0708, 0.4259, 0.0004]] }],
+      pts: [['fem', 0.087, 0.8122, -0.0134], ['fem', 0.0601, 0.6336, 0.019], ['fem', 0.066, 0.5585, 0.036], ['tib', 0.075, 0.4783, 0.0193], ['tib', 0.0876, 0.4164, 0.0164]] }],
   },
   vastusInt: {
     name: 'Vastus intermedius', latin: 'Musculus vastus intermedius', group: 'Thigh · anterior compartment (deep)', region: 'll',
@@ -1275,7 +1285,7 @@ const MUSCLES = {
     fact: 'Under it lies articularis genus, a tiny muscle that lifts the knee\'s synovial pouch.',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Vastus intermedius', share: 1, r: 0.02, f: 0.8, tp: 0.02, td: 0.22,
-      pts: [['fem', 0.1171, 0.8294, -0.0137], ['fem', 0.0977, 0.6583, -0.0032], ['fem', 0.0807, 0.5677, 0.0031], ['tib', 0.0698, 0.5281, 0.01], ['tib', 0.0708, 0.4259, 0.0004]] }],
+      pts: [['fem', 0.1169, 0.8234, -0.0019], ['fem', 0.1019, 0.6537, 0.0177], ['fem', 0.0871, 0.5633, 0.0289], ['tib', 0.0818, 0.4784, 0.018], ['tib', 0.0876, 0.4164, 0.0164]] }],
   },
   sartorius: {
     name: 'Sartorius', latin: 'Musculus sartorius', group: 'Thigh · anterior compartment', region: 'll',
@@ -1290,7 +1300,7 @@ const MUSCLES = {
     fact: 'Its name comes from sartor, Latin for tailor, who sat cross-legged to sew.',
     primary: { joint: 'hip', dof: 'flex' },
     slips: [{ n: 'Sartorius', share: 1, r: 0.011, f: 0.5, tp: 0.02, td: 0.1,
-      pts: [['pelvis', 0.1228, 1.0001, 0.0399], ['fem', 0.1036, 0.8194, 0.0373], ['fem', 0.0566, 0.6382, 0.0029], ['fem', 0.0404, 0.5275, -0.0467], ['tib', 0.0508, 0.431, -0.0147]] }],
+      pts: [['pelvis', 0.1247, 0.9973, 0.0392], ['fem', 0.1079, 0.8152, 0.0501], ['fem', 0.0609, 0.6342, 0.0281], ['fem', 0.0412, 0.5183, -0.0174], ['tib', 0.066, 0.4195, 0.0031]] }],
   },
   adductorLongus: {
     name: 'Adductor longus', latin: 'Musculus adductor longus', group: 'Thigh · medial compartment', region: 'll',
@@ -1305,7 +1315,7 @@ const MUSCLES = {
     fact: 'Its tendon is the easiest landmark to feel high in the groin.',
     primary: { joint: 'hip', dof: 'abd' },
     slips: [{ n: 'Adductor longus', share: 1, r: 0.02, f: 0.55, tp: 0.08, td: 0.1,
-      pts: [['pelvis', 0.0217, 0.8966, 0.0122], ['fem', 0.0775, 0.7992, -0.0036], ['fem', 0.098, 0.7187, -0.0373]] }],
+      pts: [['pelvis', 0.0224, 0.8967, 0.0124], ['fem', 0.0783, 0.7944, 0.0128], ['fem', 0.0976, 0.7111, -0.0199]] }],
   },
   adductorMagnus: {
     name: 'Adductor magnus', latin: 'Musculus adductor magnus', group: 'Thigh · medial compartment (deep)', region: 'll',
@@ -1321,9 +1331,9 @@ const MUSCLES = {
     primary: { joint: 'hip', dof: 'abd' },
     slips: [
       { n: 'Adductor part', share: 0.6, r: 0.024, f: 0.6, tp: 0.04, td: 0.1,
-        pts: [['pelvis', 0.0337, 0.8826, -0.0207], ['fem', 0.0763, 0.7791, -0.0395], ['fem', 0.1018, 0.6986, -0.0553]] },
+        pts: [['pelvis', 0.0311, 0.8827, -0.0205], ['fem', 0.0744, 0.7719, -0.0225], ['fem', 0.1001, 0.6903, -0.0379]] },
       { n: 'Hamstring part', share: 0.4, r: 0.02, f: 0.75, tp: 0.04, td: 0.16,
-        pts: [['pelvis', 0.0523, 0.8801, -0.0888], ['fem', 0.0618, 0.6986, -0.0693], ['fem', 0.0509, 0.5355, -0.0508]] },
+        pts: [['pelvis', 0.0527, 0.8828, -0.0877], ['fem', 0.0584, 0.6906, -0.048], ['fem', 0.0516, 0.5263, -0.0227]] },
     ],
   },
   bicepsFemoris: {
@@ -1340,9 +1350,9 @@ const MUSCLES = {
     primary: { joint: 'knee', dof: 'flex' },
     slips: [
       { n: 'Long head', share: 0.56, r: 0.02, f: 0.8, tp: 0.06, td: 0.18,
-        pts: [['pelvis', 0.057, 0.8833, -0.0947], ['fem', 0.1018, 0.6986, -0.0953], ['fem', 0.106, 0.5576, -0.0858], ['tib', 0.1056, 0.4515, -0.0594]] },
+        pts: [['pelvis', 0.0565, 0.8869, -0.0933], ['fem', 0.0968, 0.6886, -0.0776], ['fem', 0.1038, 0.5484, -0.0644], ['tib', 0.1106, 0.4534, -0.0394]] },
       { n: 'Short head', share: 0.44, r: 0.015, f: 0.8, tp: 0.03, td: 0.2,
-        pts: [['fem', 0.1067, 0.6784, -0.0692], ['fem', 0.1073, 0.5627, -0.0828], ['tib', 0.1056, 0.4515, -0.0594]] },
+        pts: [['fem', 0.1044, 0.6694, -0.0516], ['fem', 0.1053, 0.5535, -0.0615], ['tib', 0.1106, 0.4534, -0.0394]] },
     ],
   },
   semitendinosus: {
@@ -1358,7 +1368,7 @@ const MUSCLES = {
     fact: 'Pes anserinus ("goose foot") is where sartorius, gracilis and semitendinosus insert together.',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Semitendinosus', share: 1, r: 0.017, f: 0.85, tp: 0.05, td: 0.38,
-      pts: [['pelvis', 0.0502, 0.8827, -0.098], ['fem', 0.0668, 0.6986, -0.0933], ['fem', 0.0489, 0.5375, -0.0818], ['tib', 0.0475, 0.4586, -0.0746], ['tib', 0.0508, 0.4279, -0.0206]] }],
+      pts: [['pelvis', 0.0494, 0.8859, -0.0931], ['fem', 0.0618, 0.6899, -0.0726], ['fem', 0.0457, 0.5265, -0.0553], ['tib', 0.05, 0.4484, -0.0521], ['tib', 0.0651, 0.4165, -0.0029]] }],
   },
   semimembranosus: {
     name: 'Semimembranosus', latin: 'Musculus semimembranosus', group: 'Thigh · posterior compartment (deep hamstring)', region: 'll',
@@ -1373,7 +1383,7 @@ const MUSCLES = {
     fact: 'It is the strongest of the three hamstrings by force.',
     primary: { joint: 'knee', dof: 'flex' },
     slips: [{ n: 'Semimembranosus', share: 1, r: 0.021, f: 0.8, tp: 0.18, td: 0.06,
-      pts: [['pelvis', 0.0618, 0.8892, -0.0884], ['fem', 0.0707, 0.6784, -0.0862], ['fem', 0.0555, 0.5476, -0.0848], ['tib', 0.0524, 0.4647, -0.0708]] }],
+      pts: [['pelvis', 0.0619, 0.8911, -0.0882], ['fem', 0.0666, 0.67, -0.0651], ['fem', 0.0518, 0.5373, -0.0591], ['tib', 0.0554, 0.4547, -0.0484]] }],
   },
   gastrocnemius: {
     name: 'Gastrocnemius', latin: 'Musculus gastrocnemius', group: 'Leg · posterior compartment (superficial)', region: 'll',
@@ -1389,9 +1399,9 @@ const MUSCLES = {
     primary: { joint: 'ankle', dof: 'df' },
     slips: [
       { n: 'Medial head', share: 0.66, r: 0.025, f: 0.66, tp: 0.03, td: 0.56,
-        pts: [['fem', 0.0564, 0.5093, -0.0727], ['tib', 0.0531, 0.3952, -0.1015], ['tib', 0.0627, 0.242, -0.0785], ['tib', 0.065, 0.1092, -0.0701], ['foot2', 0.0459, 0.0323, -0.0849]] },
+        pts: [['fem', 0.0558, 0.4977, -0.0455], ['tib', 0.0583, 0.3974, -0.0776], ['tib', 0.0582, 0.255, -0.0727], ['tib', 0.0645, 0.1219, -0.0701], ['foot2', 0.033, 0.0438, -0.1009]] },
       { n: 'Lateral head', share: 0.34, r: 0.021, f: 0.66, tp: 0.03, td: 0.58,
-        pts: [['fem', 0.0874, 0.5093, -0.0727], ['tib', 0.0871, 0.3953, -0.0975], ['tib', 0.0737, 0.242, -0.0785], ['tib', 0.066, 0.1092, -0.0701], ['foot2', 0.0459, 0.0323, -0.0849]] },
+        pts: [['fem', 0.0873, 0.5, -0.0482], ['tib', 0.0867, 0.4131, -0.0959], ['tib', 0.0705, 0.2592, -0.0764], ['tib', 0.0653, 0.1221, -0.0704], ['foot2', 0.033, 0.0438, -0.1009]] },
     ],
   },
   soleus: {
@@ -1407,7 +1417,7 @@ const MUSCLES = {
     fact: 'It has the largest PCSA in the leg: made for endurance, rich in slow (type I) fibres.',
     primary: { joint: 'ankle', dof: 'df' },
     slips: [{ n: 'Soleus', share: 1, r: 0.027, f: 0.5, tp: 0.05, td: 0.38, out: [0, 0, -1],
-      pts: [['tib', 0.0909, 0.4157, -0.0702], ['tib', 0.0702, 0.2931, -0.0842], ['tib', 0.0657, 0.1399, -0.0711], ['tib', 0.0642, 0.0888, -0.0714], ['foot2', 0.0459, 0.0323, -0.0849]] }],
+      pts: [['tib', 0.0971, 0.4343, -0.0674], ['tib', 0.0649, 0.308, -0.0788], ['tib', 0.0636, 0.1526, -0.071], ['tib', 0.065, 0.1024, -0.0724], ['foot2', 0.033, 0.0438, -0.1009]] }],
   },
   tibialisAnterior: {
     name: 'Tibialis anterior', latin: 'Musculus tibialis anterior', group: 'Leg · anterior compartment', region: 'll',
@@ -1422,7 +1432,7 @@ const MUSCLES = {
     fact: 'Its tendon is the prominent cord at the front of the ankle when you pull your toes up.',
     primary: { joint: 'ankle', dof: 'df' },
     slips: [{ n: 'Tibialis anterior', share: 1, r: 0.015, f: 0.8, tp: 0.03, td: 0.46,
-      pts: [['tib', 0.0868, 0.4259, -0.0146], ['tib', 0.0796, 0.2523, 0.0032], ['tib', 0.0621, 0.099, 0.0122], ['foot2', 0.0678, 0.0612, 0.0238], ['foot2', 0.0691, 0.0381, 0.0466]] }],
+      pts: [['tib', 0.1026, 0.4199, 0.0005], ['tib', 0.0999, 0.2527, 0.0066], ['tib', 0.0809, 0.1047, 0.0072], ['foot2', 0.0836, 0.0773, 0.0006], ['foot2', 0.0788, 0.0513, 0.0221]] }],
   },
   fibularisLongus: {
     name: 'Fibularis longus', latin: 'Musculus fibularis (peroneus) longus', group: 'Leg · lateral compartment', region: 'll',
@@ -1437,7 +1447,7 @@ const MUSCLES = {
     fact: 'With tibialis anterior it forms a sling under the medial arch.',
     primary: { joint: 'ankle', dof: 'inv' },
     slips: [{ n: 'Fibularis longus', share: 1, r: 0.012, f: 0.8, tp: 0.03, td: 0.52,
-      pts: [['tib', 0.1058, 0.4259, -0.0486], ['tib', 0.1027, 0.2421, -0.0425], ['tib', 0.0953, 0.0786, -0.0581], ['foot2', 0.0925, 0.0282, -0.0341], ['foot2', 0.0701, 0.0315, 0.0495]] }],
+      pts: [['tib', 0.1129, 0.4442, -0.0387], ['tib', 0.1093, 0.2617, -0.0439], ['tib', 0.1003, 0.0993, -0.0697], ['foot2', 0.0853, 0.0274, -0.0598], ['foot2', 0.0773, 0.0435, 0.0245]] }],
   },
 
   // Muscles below are drawn and explained, but the joint maths leaves them out (no force data is given for them).
@@ -2123,7 +2133,7 @@ const JOINTS = {
       { k: 'lat', pos: 'Right lateral flexion', neg: 'Left lateral flexion', plane: 'Frontal', min: -35, max: 35, def: 0, norm: 'Lateral flexion 0–35° each way' },
       { k: 'rot', pos: 'Rotation to the right', neg: 'Rotation to the left', plane: 'Transverse', min: -45, max: 45, def: 0, norm: 'Rotation 0–45° each way' },
     ],
-    loads: ['HAT', 'extBox'], ext: { label: 'Box held in both hands', max: 25, def: 0 }, effort: { flex: 'erector', lat: 'auto', rot: 'extOblique' }, bilateral: true },
+    loads: ['HAT', 'extBox'], ext: { label: 'Box held in both hands', max: 25, def: 0 }, effort: { flex: 'erector', lat: 'extOblique', rot: 'extOblique' }, bilateral: true },
 };
 const JOINT_ORDER = ['shoulder', 'elbow', 'forearm', 'wrist', 'hip', 'knee', 'ankle', 'neck', 'trunk'];
 
