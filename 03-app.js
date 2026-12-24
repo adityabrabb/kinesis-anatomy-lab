@@ -666,7 +666,6 @@ window.addEventListener('keydown', e => {
 // ─── 3.6 Material animation (fade, ghost, highlight) ─────────────────────
 function animateMaterials(dt, now) {
   const k = 1 - Math.exp(-dt * 9), pulse = 0.5 + 0.5 * Math.sin(now * 0.0042);
-  aoPass.normalMaterial.side = NAV.level === 3 ? THREE.DoubleSide : THREE.FrontSide;
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
     ud.cur += (ud.target - ud.cur) * k; if (Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;
@@ -1428,15 +1427,17 @@ function frame(now) {
 // A translucent skin then veils every muscle evenly, and an opaque one covers them, wherever a muscle bulges.
 const OVERLAY_GROUPS = [overlay, rulerGroup, planesGroup, sectionViz];
 raycaster.layers.enable(1);
+const SHELL = { eyes: [], face: null };   // filled at the start, once every mesh is in its structure
 function renderScene(w, h) {
+  for (const m of SHELL.eyes) m.layers.set(NAV.level !== 3 && SHELL.face.visible && SHELL.face.opacity > 0.5 ? 1 : 0);   // under a solid skin the eyes belong to the shell, or its lids would show an empty socket
   for (const g of OVERLAY_GROUPS) g.traverse(o => o.layers.set(2));
   camera.layers.set(0);
-  aoPass.compute(renderer);
+  if (NAV.level !== 3) aoPass.compute(renderer);   // it would take a cut face for the bottom of a hole and darken it
   renderer.setRenderTarget(null); renderer.setViewport(0, 0, w, h); renderer.clear();
   const shell = NAV.level !== 3, bg = scene.background;
   if (!shell) camera.layers.enable(1);
   renderer.render(scene, camera);
-  aoPass.blendToScreen(renderer);
+  if (NAV.level !== 3) aoPass.blendToScreen(renderer);
   scene.background = null;
   if (shell) { renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera); }
   camera.layers.set(2); renderer.render(scene, camera);
@@ -1478,7 +1479,8 @@ function boot() {
   const top = bodyBox().max.y; MECH.height = Math.round(top * 100);
   $('#scopeH').textContent = `${MECH.height} cm`;
   buildRuler(top);
-  for (const m of STRUCT.get('skin').meshes) m.layers.set(1);
+  for (const m of STRUCT.get('skin').meshes) { m.layers.set(1); if (m.userData.region === 'head') SHELL.face = m.material; }
+  SHELL.eyes = ['R', 'L'].flatMap(k => STRUCT.get('eyeball.' + k).meshes);
   scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });   // lights must reach every pass
   renderLayers(); renderAtlas(); renderLessons(); renderGlossary(); renderHUD();
   applyVisibility(); resize();

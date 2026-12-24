@@ -144,7 +144,7 @@ class TissueAOPass extends GTAOPass {
 }
 const aoPass = new TissueAOPass(scene, camera, 1, 1);
 aoPass.normalMaterial.clippingPlanes = null;   // set once CLIP exists (below)
-aoPass.normalMaterial.side = THREE.DoubleSide;
+aoPass.normalMaterial.side = THREE.FrontSide;
 aoPass.updateGtaoMaterial({ radius: 0.028, distanceExponent: 1.6, thickness: 0.35, scale: 1.0, samples: 8 });
 aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
 aoPass.blendIntensity = 0.7;
@@ -176,7 +176,7 @@ const TISSUE = {
   white:   { color: 0xe9d3c0, cap: 0xf0e4d2, rough: 0.55, coat: 0.4 },
   whiteIn: { color: 0xf0e4d2, cap: 0xf0e4d2, rough: 0.6, inner: true, host: 0xc99a90 },
   eye:     { color: 0xffffff, cap: 0xe9e4dc, rough: 0.16, vc: true, coat: 0.6 },
-  brow:    { color: 0x3a2418, cap: 0x3a2418, rough: 0.85 },
+  brow:    { color: 0x6b4a34, cap: 0x6b4a34, rough: 0.95 },
   skin:    { color: 0xe2a98a, cap: 0xefd27c, rough: 0.6, rim: 0.45, rimColor: 0xffc9ad, surf: 3, sheen: 0.7 },
 };
 const SHADER_KEY = 'kinesis-tissue-6';
@@ -987,11 +987,11 @@ for (const sd of SIDES) {   // eyeball: size and place from the scan; white, iri
   const g = new THREE.SphereGeometry(1, 72, 60); g.rotateX(Math.PI / 2); const p = g.attributes.position, c = new Float32Array(p.count * 3), o = new THREE.Color(), iris = new THREE.Color(0x4a2f1b), rim = new THREE.Color(0x1d130c), white = new THREE.Color(0xe8e2d8), pink = new THREE.Color(0xc99a8c);
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.acos(clamp(z, -1, 1)) / DEG, f = Math.atan2(y, x), streak = 0.75 + 0.5 * hashStr('i' + Math.round(f * 40)), lift = 1 + 0.085 * (1 - smooth(18, 32, a));   // the clear front window bulges a little
-    if (a < 10.5) o.set(0x050404); else if (a < 29) o.copy(iris).multiplyScalar(streak * (1.5 - 0.6 * smooth(11, 27, a))).lerp(rim, smooth(24, 29, a)); else o.copy(rim).lerp(white, smooth(28, 32, a)).lerp(pink, 0.5 * smooth(60, 120, a));
+    if (a < 9.5) o.set(0x050404); else if (a < 26) o.copy(iris).multiplyScalar(streak * (1.5 - 0.6 * smooth(10, 24, a))).lerp(rim, smooth(21, 26, a)); else o.copy(rim).lerp(white, smooth(25, 29, a)).lerp(pink, 0.5 * smooth(60, 120, a));
     o.toArray(c, i * 3); p.setXYZ(i, x * lift, y * lift, z * lift);
   }
-  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.scale(0.0130, 0.0138, 0.0128); g.computeVertexNormals(); g.translate(sd.s * 0.0310, 1.6253, 0.0466); attachMesh(FR.C.head, g, st, 'eye');
-  attachMesh(FR.C.head, tint(ell(0.0034, 0.0027, 0.0025, V(sd.s * 0.0180, 1.6248, 0.0535), 12), 0xb5655c), st, 'eye');   // the pink flesh in the inner corner
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.scale(0.0130, 0.0138, 0.0128); g.computeVertexNormals(); g.translate(sd.s * 0.0310, 1.6474, 0.0439); attachMesh(FR.C.head, g, st, 'eye');
+  attachMesh(FR.C.head, tint(ell(0.0034, 0.0027, 0.0025, V(sd.s * 0.0180, 1.6469, 0.0508), 12), 0xb5655c), st, 'eye');   // the pink flesh in the inner corner
 }
 new Soft(defStruct({ id: 'diaphragm', base: 'diaphragm', kind: 'muscle', layer: 'muscle', region: 'thorax', side: 'C', info: DIAPHRAGM }), 'R');   // a dome under the lungs, one mesh for both sides
 
@@ -1055,7 +1055,7 @@ new Soft(SKIN_ST, 'R', 'eyebrow', 'brow');
   for (let c = 0; c < 3; c++) for (let i = 0, a = 0; i < n; i++) { a = (a + d[c * n + i]) & 65535; P[i * 3 + c] = h.b[c] + a * h.s; }   // stored as differences
   const at = Math.ceil(n * 6 / 4) * 4, e = new Int32Array(bytes, at, h.ni), I = new Uint32Array(h.ni);
   for (let i = 0, a = 0; i < h.ni; i++) I[i] = a += e[i];
-  const frameOf = {}; scene.traverse(o => { if (o.isMesh && o.userData.sid && !o.userData.inner) frameOf[o.userData.sid] ??= o.parent; });   // the joint frame each bone hangs from
+  const frameOf = {}; scene.traverse(o => { if (o.isMesh && o.userData.sid && !o.userData.inner && o.parent !== tissueRoot) frameOf[o.userData.sid] ??= o.parent; });   // the joint frame each bone hangs from
   const end = at + h.ni * 4, whole = new THREE.BufferGeometry();
   whole.setAttribute('position', new THREE.BufferAttribute(P, 3)); whole.setIndex(new THREE.BufferAttribute(I, 1)); whole.computeVertexNormals();
   const pos = new THREE.BufferAttribute(P.slice(), 3).setUsage(THREE.DynamicDrawUsage), nor = new THREE.BufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage);
@@ -1068,6 +1068,38 @@ new Soft(SKIN_ST, 'R', 'eyebrow', 'brow');
     const m = new THREE.Mesh(g, matFor(SKIN_ST, 'skin')); m.userData.sid = 'skin'; m.userData.region = name; m.matrixAutoUpdate = false;
     if (name === 'trunk') m.userData.regionFn = p => (p.y > 1.2 ? 'thorax' : 'core');
     tissueRoot.add(m);
+  }
+}
+// Round the shoulders and hips, blending between bones folds the skin over itself once the limb leaves its rest position.
+// There the skin is let go and drawn tight again between the points around it, more the further the limb has turned.
+const CREASES = [['humerus.R', 'vert.T12'], ['humerus.L', 'vert.T12'], ['femur.R', 'sacrum'], ['femur.L', 'sacrum']].map(([limb, trunk]) => {
+  const K = SKIN_MESH, n = SKIN_HEAD.nv, I = K.whole.index.array, l = SKIN_HEAD.bones.indexOf(limb), t = SKIN_HEAD.bones.indexOf(trunk);
+  const near = Array.from({ length: n }, () => new Set()), onLimb = K.frames.map(f => { while (f && f !== K.frames[l]) f = f.parent; return !!f; });
+  for (let i = 0; i < I.length; i += 3) for (let c = 0; c < 3; c++) { const a = I[i + c], b = I[i + (c + 1) % 3]; near[a].add(b); near[b].add(a); }
+  let free = new Float32Array(n);   // 0 = stays on its bones, 1 = let go: most where the limb and the trunk share a point, less with every step away
+  for (let i = 0; i < n; i++) { let a = 0; for (let k = i * 4; k < i * 4 + 4; k++) if (onLimb[K.bone[k]]) a += K.weight[k] / 255; free[i] = Math.min(1, 6 * a * (1 - a)); }
+  for (let r = 0; r < 16; r++) free = free.map((f, i) => { for (const j of near[i]) f = Math.max(f, free[j] - 0.06); return f; });
+  const top = K.undo[l].clone().invert().elements[13];   // the skin over the joint keeps its shape; only the hollow under it opens and closes
+  free = free.map((f, i) => f * (1 - 0.9 * smooth(top - 0.05, top, K.scan[i * 3 + 1])));
+  const pts = Array.from(free.keys()).filter(i => free[i] > 0.02), inside = new Set(pts), faces = [];
+  for (let i = 0; i < I.length; i += 3) if (inside.has(I[i]) || inside.has(I[i + 1]) || inside.has(I[i + 2])) faces.push(I[i], I[i + 1], I[i + 2]);
+  return { l, t, pts, faces, free: pts.map(i => free[i]), near: pts.map(i => [...near[i]]), rest: K.undo[t].clone().multiply(K.undo[l].clone().invert()) };
+});
+function relaxSkin(p, q) {
+  const K = SKIN_MESH, turn = m => new THREE.Quaternion().setFromRotationMatrix(m);
+  for (const { l, t, pts, faces, free, near, rest } of CREASES) {
+    const angle = turn(rest).angleTo(turn(K.frames[t].matrixWorld.clone().invert().multiply(K.frames[l].matrixWorld))) / DEG, much = smooth(10, 50, angle); if (!much) continue;
+    for (let r = 0; r < 60; r++) for (let a = 0; a < pts.length; a++) {
+      const N = near[a], w = free[a] * much, i = pts[a] * 3; let x = 0, y = 0, z = 0;
+      for (const b of N) { x += p[b * 3]; y += p[b * 3 + 1]; z += p[b * 3 + 2]; }
+      p[i] += (x / N.length - p[i]) * w; p[i + 1] += (y / N.length - p[i + 1]) * w; p[i + 2] += (z / N.length - p[i + 2]) * w;
+    }
+    const sum = new Map(pts.map(i => [i, [0, 0, 0]]));
+    for (let f = 0; f < faces.length; f += 3) {
+      const [a, b, c] = [faces[f] * 3, faces[f + 1] * 3, faces[f + 2] * 3], ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+      for (let k = 0; k < 3; k++) { const s = sum.get(faces[f + k]); if (s) { s[0] += uy * vz - uz * vy; s[1] += uz * vx - ux * vz; s[2] += ux * vy - uy * vx; } }
+    }
+    for (const [i, s] of sum) { const d = Math.hypot(...s) || 1; for (let c = 0; c < 3; c++) q[i * 3 + c] = s[c] / d; }
   }
 }
 function poseSkin(force = false) {
@@ -1087,5 +1119,6 @@ function poseSkin(force = false) {
     const j = i * 3, x = p[j], y = p[j + 1], z = p[j + 2], u = q[j], v = q[j + 1], s = q[j + 2];
     for (let r = 0; r < 3; r++) { op[j + r] = T[r] * x + T[3 + r] * y + T[6 + r] * z + T[9 + r]; on[j + r] = T[r] * u + T[3 + r] * v + T[6 + r] * s; }
   }
+  relaxSkin(op, on);
   K.pos.needsUpdate = K.nor.needsUpdate = true; K.box.setFromArray(op); K.box.getBoundingSphere(K.ball);
 }

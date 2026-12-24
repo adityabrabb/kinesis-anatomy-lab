@@ -25,6 +25,7 @@ for (const s of spec) {
     k.API.layers(${L[s.mode] || L.muscle});
     if (${s.mode === 'skin'}) { const e = document.getElementById('skinOp'); if (e) { e.value = 1; e.dispatchEvent(new Event('input')); } }
     ${s.js || ''}
+    if (${!s.dir}) return 'as opened';
     let t = ${JSON.stringify(s.at)};
     if (typeof t === 'string') { const st = k.STRUCT.get(t); if (!st) return 'missing ' + t; const bx = new st.meshes[0].geometry.constructor();
       const box = { min: [1e9,1e9,1e9], max: [-1e9,-1e9,-1e9] }; st.meshes.forEach(m => { m.updateMatrixWorld(true); m.geometry.computeBoundingBox(); const bb = m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld); ['x','y','z'].forEach((a,i) => { box.min[i] = Math.min(box.min[i], bb.min[a]); box.max[i] = Math.max(box.max[i], bb.max[a]); }); });

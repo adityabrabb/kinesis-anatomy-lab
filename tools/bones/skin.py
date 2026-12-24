@@ -1,10 +1,11 @@
-# Real skin for the rig: blender -b -P skin.py -- <obj dir> <obj2 dir> <fit dir> <export of the current app: bone,muscle> <out js>
+# Real skin for the rig: blender -b -P skin.py -- <obj dir> <obj2 dir> <fit dir> <export of the current app> <out js>
 # Outer surface of the BodyParts3D skin, right half mirrored; carried from the scan's pose to the app's by the bone fits,
-# eased out over the app's muscles, then weighted to the joint frames.
+# then weighted to the joint frames.
 import sys, os, json, zlib, base64, heapq; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, bpy, bmesh
 from mathutils import Vector
 from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 from fitlib import *
 obj, obj2, fitd, nowd, out = sys.argv[sys.argv.index('--') + 1:]
 def weld(v, f): u, inv = np.unique(np.round(v * 1e6).astype(int), axis=0, return_inverse=True); f = inv.reshape(-1)[f]; return u * 1e-6, f[(f[:, 0] != f[:, 1]) & (f[:, 1] != f[:, 2]) & (f[:, 0] != f[:, 2])]
@@ -37,11 +38,14 @@ else:
     np.savez(keepfile, v=v, f=f)
 # ears are a separate mesh
 ear = [read_obj(f'{obj2}/{x}') for x in os.listdir(obj2) if 'External ear' in open(f'{obj2}/{x}', errors='replace').read(900)]; print('ear meshes', len(ear), [len(e[2]) for e in ear])
-F = json.load(open(fitd + '/fit.json')); O = {}
+F = json.load(open(fitd + '/fit.json')); O = {}; raw = json.load(open(nowd + '/app.json')); now = load_app(nowd)
+rest = {d: {s['id']: np.array(s['tags'][0][4]).reshape(4, 4).T for s in json.load(open(d + '/app.json')) if s['id'] in F} for d in (fitd, nowd)}
+for k in F: D = rest[nowd][k] @ np.linalg.inv(rest[fitd][k]); F[k]['A'] = D[:3, :3] @ F[k]['A']; F[k]['t'] = D[:3, :3] @ F[k]['t'] + D[:3, 3]   # from the joints the fit was made on to those of the app
 for x in os.listdir(obj):
     if x.endswith('.obj') and 3150 <= int(re.sub(r'\D', '', x)) <= 3400: n, a, b = read_obj(f'{obj}/{x}'); O.setdefault(n.lower(), []).append((a, b))
 B = {k: merge([q for n in F[k]['names'] for q in O[n]]) for k in F}; mid = np.mean([B[k][0][:, 0].mean() for k in B if k.startswith('vert')])
-# cut down the middle, close the eyelids, keep the right half
+EYE, EYE_R = (np.array([-.0310, 1.6474, .0439]) - F['skull']['t']) @ np.linalg.inv(F['skull']['A']).T, .0138 / 1.03   # the app's eyeball, seen in the scan
+# cut down the middle, keep the right half
 bm = bmesh.new(); vs = [bm.verts.new(q) for q in v]; [bm.faces.new([vs[i] for i in t]) for t in f]
 bmesh.ops.bisect_plane(bm, geom=bm.verts[:] + bm.edges[:] + bm.faces[:], dist=1e-6, plane_co=(mid, 0, 0), plane_no=(1, 0, 0), clear_outer=True)
 def walls(jobs):   # close the sides of a cut: each path runs from the first to the last vertex of its chain, the wall lies across it
@@ -103,8 +107,6 @@ for r in range(1, 13):
     for k in range(len(path) - 1): c = list(dict.fromkeys([prev[k], prev[k + 1], cur[k + 1], cur[k]])); bm.faces.new(c)
     prev = cur
 def rims(): return [e for e in bm.edges if e.is_boundary and not all(abs(q.co.x - mid) < 2e-5 for q in e.verts)]
-for _ in range(3): bmesh.ops.delete(bm, geom=list({t for e in rims() for q in e.verts for t in q.link_faces}), context='FACES')   # trim the ragged lid edge
-bmesh.ops.delete(bm, geom=[q for q in bm.verts if not q.link_faces], context='VERTS')
 def loops():   # separate openings
     left, out = set(rims()), []
     while left:
@@ -116,8 +118,7 @@ def loops():   # separate openings
                     if g in left: left.remove(g); stack.append(g)
         out.append(run)
     return out
-LID = []   # (opening centre, outward direction, points)
-for run in loops():   # close each opening with rings of points shrinking to its middle, domed like a shut eyelid
+for run in loops():   # turn the edge of the eyelids in against the eyeball; close any other opening with rings of points shrinking to its middle
     ring = {}; [ring.setdefault(a, []).append(b) for e in run for a, b in (tuple(e.verts), tuple(e.verts)[::-1])]
     if any(len(x) != 2 for x in ring.values()): print('odd opening', len(run)); continue
     a = run[0].verts[0]; order = [a, ring[a][0]]
@@ -125,19 +126,19 @@ for run in loops():   # close each opening with rings of points shrinking to its
         n = [x for x in ring[order[-1]] if x is not order[-2]][0]
         if n is a: break
         order.append(n)
-    X = np.array([q.co[:] for q in order]); c = X.mean(0); nn = np.linalg.svd(X - c)[2][2]; nn = nn if nn[2] > 0 else -nn; size = np.linalg.norm(X - c, axis=1).max(); prev = order; print('opening', len(order), 'points, %.0f mm wide at' % (2e3 * size), c.round(3))
-    for r in (.85, .7, .55, .4, .25, .1):
-        cur = [bm.verts.new(c + (x - c) * r + nn * (.22 * size * (1 - r * r))) for x in X]
+    X = np.array([q.co[:] for q in order]); c = X.mean(0); nn = np.linalg.svd(X - c)[2][2]; nn = nn if nn[2] > 0 else -nn; size = np.linalg.norm(X - c, axis=1).max(); prev = order; eye = np.linalg.norm(c - EYE) < .02; print('opening', len(order), 'points, %.0f mm wide at' % (2e3 * size), c.round(3))
+    for r in (.97, .9) if eye else (.85, .7, .55, .4, .25, .1):
+        cur = [bm.verts.new(EYE + (x - EYE) / np.linalg.norm(x - EYE) * EYE_R * r if eye else c + (x - c) * r + nn * (.22 * size * (1 - r * r))) for x in X]
         for k in range(len(cur)): k2 = (k + 1) % len(cur); bm.faces.new([prev[k], prev[k2], cur[k2], cur[k]])
         prev = cur
-    bm.faces.new(prev); LID.append(c)
+    if not eye: bm.faces.new(prev)
 bmesh.ops.recalc_face_normals(bm, faces=bm.faces[:]); bmesh.ops.triangulate(bm, faces=bm.faces[:])
 bm.verts.index_update(); v = np.array([q.co[:] for q in bm.verts]); f = np.array([[q.index for q in t.verts] for t in bm.faces]); bm.free()
 E = edges(f); on = np.abs(v[:, 0] - mid) < 2e-5
 def relax(sel, it):   # flatten a patch, holding its border and keeping middle points on the middle
     global v; v = smooth(v, E, it, .7, sel); v[on, 0] = mid
 rel = v - [mid, ps[1], ps[2]]; groin = (np.abs(rel[:, 0]) < .062) & (rel[:, 1] < .012) & (rel[:, 1] > -.17) & (rel[:, 2] > -.035); hold = smooth(groin.astype(float), E, 3) > .5; relax(hold, 150); print('groin patch', hold.sum(), 'points')
-if len(LID): eye = np.linalg.norm(v[:, None] - np.array(LID), axis=2).min(1); relax((eye < .021), 25)
+r = np.linalg.norm(v - EYE, axis=1)[:, None]; v = np.where((r < EYE_R * 1.03) & ~np.isclose(r, EYE_R * .97, atol=1e-6) & ~np.isclose(r, EYE_R * .9, atol=1e-6), EYE + (v - EYE) / r * EYE_R * 1.03, v)   # the lids lie on the eyeball, not in it
 if ear:   # the part of the ear that stands clear of the head, as one piece
     a, b = weld(*merge([(x[1], x[2]) for x in ear])); b = b[a[b].mean(1)[:, 0] < mid]; a, b = compact(a, b); ht = BVHTree.FromPolygons(v.tolist(), f.tolist()); hc = np.array([0, *B['skull'][0].mean(0)[1:]]) + [mid, 0, 0]
     def clear(q): h = ht.ray_cast(Vector(hc), Vector(q - hc)); return np.linalg.norm(q - hc) - (h[3] if h[0] is not None else 0)
@@ -146,12 +147,13 @@ if ear:   # the part of the ear that stands clear of the head, as one piece
 def simplify(v, f, n):
     me = bpy.data.meshes.new('m'); me.from_pydata((v * 100).tolist(), [], f.tolist()); ob = bpy.data.objects.new('m', me); bpy.context.scene.collection.objects.link(ob)
     vg = ob.vertex_groups.new(name='d'); hand = np.linalg.norm(v[:, None] - B['mc3.R'][0].mean(0), axis=2).min(1) < .13; fine = hand | (v[:, 1] > B['mandible'][0][:, 1].min() - .01)
-    vg.add(np.where(fine)[0].tolist(), .35, 'REPLACE'); vg.add(np.where(~fine)[0].tolist(), 1, 'REPLACE')
+    vg.add(np.where(fine)[0].tolist(), .35, 'REPLACE'); vg.add(np.where(~fine)[0].tolist(), 1, 'REPLACE'); vg.add(np.where(np.linalg.norm(v - EYE, axis=1) < .022)[0].tolist(), .06, 'REPLACE')
     m = ob.modifiers.new('d', 'DECIMATE'); m.ratio = n / len(f); m.use_collapse_triangulate = True; m.vertex_group = 'd'; m.vertex_group_factor = 1
     ev = ob.evaluated_get(bpy.context.evaluated_depsgraph_get()).to_mesh(); V = np.zeros(len(ev.vertices) * 3); ev.vertices.foreach_get('co', V); ev.calc_loop_triangles(); T = np.zeros(len(ev.loop_triangles) * 3, int); ev.loop_triangles.foreach_get('vertices', T); return V.reshape(-1, 3) / 100, T.reshape(-1, 3)
-v, f = simplify(v, f, 26000); on = np.abs(v[:, 0] - mid) < 2e-4; v[on, 0] = mid; E = edges(f); print('half skin', len(v), 'points', len(f), 'triangles')
+v, f = simplify(v, f, 32000); on = np.abs(v[:, 0] - mid) < 2e-4; v[on, 0] = mid; E = edges(f); print('half skin', len(v), 'points', len(f), 'triangles')
 # carry it from the scan's pose to the app's
-def dist(P, Q): return np.sqrt(np.concatenate([nearest(P[i:i + 1500], Q)[1] ** 2 for i in range(0, len(P), 1500)]))
+def dist(P, Q):   # from each point of P to the closest of Q
+    t = KDTree(len(Q)); [t.insert(q, i) for i, q in enumerate(Q)]; t.balance(); return np.array([t.find(q)[2] for q in P])
 def walk(*seeds):   # distance along the skin from one point
     nb = [[] for _ in v]; [(nb[a].append((b, d)), nb[b].append((a, d))) for (a, b), d in zip(E.tolist(), np.linalg.norm(v[E[:, 0]] - v[E[:, 1]], axis=1).tolist())]
     g = np.full(len(v), 9.); g[list(seeds)] = 0; q = [(0., int(x)) for x in seeds]
@@ -191,27 +193,10 @@ limb = ('humerus', 'radius', 'ulna', 'femur', 'tibia', 'fibula', 'ph', 'mc'); K 
 for i, (k, _) in enumerate(G): K += W[:, i:i + 1] * (onaxis(k) if k.startswith(limb) else v)
 K = smooth(K, E, 4); P = np.einsum('vij,vj->vi', Rb @ Sb, v - K) + np.einsum('vb,vbi->vi', W, np.einsum('bij,vj->vbi', A, K) + T[None])
 P[on, 0] = 0; P[:, 0] = np.where(on, 0, np.minimum(P[:, 0], -1e-4))
-raw = json.load(open(nowd + '/app.json')); now = load_app(nowd); hb = now['hipBone.R'][0]
 def soft(x, zone, it): return smooth(x, E, it, .6, zone)   # even out a patch, holding its border
 low = np.interp(v[:, 2], gap[:, 0], gap[:, 1]); up = np.clip((v[:, 1] - low) / (gy - low), 0, 1); mids = np.interp(v[:, 2], gap[:, 0], gap[:, 2]) * (1 - up) + gx * up
 pit = (np.abs(v[:, 0] - mids) < .022) & (v[:, 1] > low - .03) & (v[:, 1] < gy + .02) & (v[:, 2] > gap[0, 0] - .03) & (v[:, 2] < gap[-1, 0] + .03)
-legs = (v[:, 0] > mid - .055) & (v[:, 1] > base - .03) & (v[:, 1] < roof(v[:, 2]) + .02); zone = pit | legs; print('smoothed walls: armpit %d, legs %d points' % (pit.sum(), legs.sum()))
-names2 = pieces(f, len(P)); isear = names2 != names2[P[:, 1].argmin()]
-part = lambda k: 2 if re.match(r'(femur|tibia|fibula|patella|talus|calc|navi|cub|cun|mt|toe)', k) else 1 if re.match(r'(humerus|ulna|radius|scaphoid|lunate|triq|pisi|trap|capi|hama|mc|ph)', k) else 0   # trunk and head, arm, leg
-PW = np.stack([W[:, [i for i, (k, _) in enumerate(G) if part(k) == c]].sum(1) for c in range(3)], 1)
-# ease it out over the muscles and bones of the app
-use = [now[s['id']][:2] for s in raw if not s['id'].endswith('.L') and s['id'] != 'skin' and not s['id'].startswith('orbicularisOculi')]; mus = merge(use); tb = BVHTree.FromPolygons(mus[0].tolist(), mus[1].tolist())
-cen = mus[0][mus[1]].mean(1); own = np.array([dist(cen, np.vstack([sample(*now[k][:2], 150) for k in F if k in now and part(k) == c])) for c in range(3)]); at = np.cumsum([0] + [len(t) for _, t in use])
-for a, b in zip(at[:-1], at[1:]): own[1, a:b] = 0 if (own[:, a:b].argmin(0) == 1).mean() > .5 else 9   # a muscle is the arm's as a whole or not at all
-own = own.argmin(0)   # which body part each piece of tissue belongs to
-for rnd in range(3):
-    n = vnorm(P, f); push = np.zeros(len(P)); far = .035
-    for i in range(len(P)):
-        h = tb.ray_cast(Vector(P[i] + n[i] * far), Vector(-n[i]), far + .0015)
-        if h[0] is not None and h[1].dot(Vector(n[i])) > .15 and PW[i, own[h[2]]] > .12 and .013 < h[3]: push[i] = far + .0015 - h[3]
-    if isear.any(): near = ~isear & (np.linalg.norm(P - P[isear].mean(0), axis=1) < .035); push[isear] = 0; lift = (n[near] * push[near, None]).mean(0)
-    print('round %d: under tissue %d points, deepest %.1f mm' % (rnd, (push > .0016).sum(), 1e3 * push.max())); push = np.maximum(smooth(push, E, 2), smooth(push, E, 14) * 1.25); push[isear | zone] = 0; P += n * push[:, None]; P = P + .5 * (smooth(P, E, 1) - P) * (np.minimum(push / .004, 1))[:, None]; P[on, 0] = 0
-    if isear.any(): P[isear] += lift
+legs = (v[:, 0] > mid - .055) & (v[:, 1] > base - .03) & (v[:, 1] < roof(v[:, 2]) + .02); print('smoothed walls: armpit %d, legs %d points' % (pit.sum(), legs.sum()))
 P = soft(P, legs, 10); P = soft(P, pit, 60); P[on, 0] = 0; P[~on, 0] = np.minimum(P[~on, 0], -1e-4)
 # joint weights
 B2 = {s['id']: now[s['id']] for s in raw if s['id'] in F}; fr = {}

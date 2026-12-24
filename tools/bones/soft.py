@@ -77,7 +77,7 @@ P = {
  # not muscles: cartilage of the nose, the hyoid bone, the voice box and the windpipe, the eyebrows
  'noseCartilage': [(2554, 'skull', 'zz', dict(r=1, n=1.6)), (2558, 'skull', 'zz', dict(r=1, n=1.6)), (2557, 'skull', 'zz', dict(r=1, both=1))],
  'hyoid': [(2772, r'(vert\.C[345]|mandible)', 'zz', dict(r=1, both=1, n=3))], 'larynx': [(2808, r'vert\.C[4567]', 'zz', dict(r=1, both=1, n=2)), (2769, r'vert\.C[4567]', 'zz', dict(r=1, both=1, n=2)), (2541, r'vert\.(C[567]|T[1-6])', 'zz', dict(r=1, both=1, n=1.3)), (2539, r'vert\.T[3-6]', 'zz', dict(r=1, both=1)), (2450, r'vert\.T[3-6]', 'zz', dict(r=1, both=1))],
- 'eyebrow': [(2812, 'skull', 'zz', dict(r=1, both=1, n=6))],
+ 'eyebrow': [(2812, 'skull', 'zz', dict(r=1, both=1, n=16))],
  **{'costalCartilage%d' % i: [(j, 'sternum|rib', 'zz', dict(r=1, n=2.2, **{'as': 'cart%d.R' % i}))] for i, j in zip(range(1, 8), range(3333, 3347, 2))}, **{'costalCartilage%d' % i: [('cartilage%d' % i, 'rib', 'zz', dict(r=1))] for i in (8, 9, 10)},
 }
 from mathutils import Vector

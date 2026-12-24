@@ -11,12 +11,12 @@ def read_obj(path):
         elif l.startswith('# English name'): name = l.split(':', 1)[1].strip()
     v = np.array(V, float)
     return name, np.c_[v[:, 0], v[:, 2], -v[:, 1]] * 1e-3, np.array(F, int)   # mm, z up, front = -y  ->  m, y up, front = +z
-def load_app(d):   # first mesh of each structure is its bone; discs and rib cartilage follow and are left out
+def load_app(d):   # {structure: (points, triangles, tags)}: the first tagged mesh is the structure's own; its cartilage and ligaments are left out
     raw = open(d + '/app.bin', 'rb').read(); out = {}
     for s in json.load(open(d + '/app.json')):
-        out[s['id']] = (np.frombuffer(raw, '<f4', s['np'] * 3, s['p']).reshape(-1, 3).astype(float), np.frombuffer(raw, '<u4', s['nt'] * 3, s['i']).reshape(-1, 3).astype(int), s['tags'])
-        v, f, t = out[s['id']]; n = t[0][2] if s['id'] != 'skin' and len(t) > 1 else len(v); m = t[1][3] if n < len(v) else len(f); k0 = t[0][3] if n < len(v) else len(f)
-        out[s['id']] = (v[:n], f[:k0], t)
+        v = np.frombuffer(raw, '<f4', s['np'] * 3, s['p']).reshape(-1, 3).astype(float); f = np.frombuffer(raw, '<u4', s['nt'] * 3, s['i']).reshape(-1, 3).astype(int)
+        _, at, n, end = s['tags'][0][:4]; start = max([t[3] for t in s['tags'] if t[3] < end], default=0)
+        out[s['id']] = (v[at:at + n], f[start:end] - at, s['tags'])
     return out
 def rib_path(v, c, n=24, floating=None):   # centre line of a rib from spine to front, as n points evenly spaced along it; c = chest centre
     a = np.unwrap(np.sort(np.arctan2(v[:, 0] - c[0], -(v[:, 2] - c[2])))); th = np.arctan2(v[:, 0] - c[0], -(v[:, 2] - c[2])); th = np.where(th > 0.9, th - 2 * np.pi, th)
