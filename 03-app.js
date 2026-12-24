@@ -74,7 +74,7 @@ function dofFrameQuat(pv, k) {   // world orientation of the joint at this DOF =
 }
 
 // ─── 3.2 Biomechanics engine ──────────────────────────────────────────────
-const MECH = { joint: 'elbow', side: 'R', dof: 'flex', scenario: 'open', effort: 'biceps', mass: 70, height: 178, ext: {} };
+const MECH = { joint: 'elbow', side: 'R', dof: 'flex', scenario: 'open', effort: 'biceps', mass: 70, height: 178, ext: {}, show: false };   // show: the arrows and the protractor are drawn
 for (const j of JOINT_ORDER) MECH.ext[j] = JOINTS[j].ext ? JOINTS[j].ext.def : 0;
 let MR = null;   // latest mechanics result
 const wpos = (o, out = V()) => o.getWorldPosition(out);
@@ -315,7 +315,7 @@ function updateOverlays() {
   const R = MR;
   if (!R || R.none || !R.C || NAV.level === 0 || NAV.level === 3) return;
   const { C, ax, J, dof } = R;
-  const showVec = OPTS.vectors, showRom = OPTS.rom;
+  const showVec = OPTS.vectors && MECH.show, showRom = OPTS.rom && MECH.show;
   if (showVec) {
     OV.fulcrum.position.copy(R.lever?.fulc || C); OV.fulcrum.visible = true;
     LBL.fulcrum.position.copy(R.lever?.fulc || C).add(V(0.014, 0.0, 0)); LBL.fulcrum.visible = true;
@@ -413,7 +413,7 @@ const sectionViz = new THREE.Group(); sectionViz.visible = false; scene.add(sect
 const NAV = { level: 0, region: null, sel: null, adj: new Set(), hoverSid: null, hoverRegion: null, section: null, sliceList: [] };
 const LAYER_ON = { skin: true, bone: true, muscle: true, nerve: true, artery: true, vein: true };
 let SKIN_OPACITY = 0.18;
-const OPTS = { vectors: true, rom: true, planes: false, ruler: true, wire: false };
+const OPTS = { vectors: true, rom: true, planes: false, ruler: false, wire: false };
 let DRAWER_TAB = 'anat';
 const PICKABLES = [];
 const _box2 = new THREE.Box3();
@@ -487,11 +487,11 @@ function tweenCamera(pos, target, fov = camera.fov, dur = 1.1) {
 }
 function goBody(frame = true) {
   exitSection(); NAV.level = 0; NAV.region = null; NAV.sel = null; NAV.adj = new Set();
-  applyVisibility(); if (frame) frameBox(bodyBox(), [0.27, 0.1, 1], 30); renderAll();
+  setDrawer(false); applyVisibility(); renderAll(); if (frame) frameBox(bodyBox(), [0.27, 0.1, 1], 30);
 }
 function focusRegion(r, frame = true) {
   exitSection(); NAV.level = 1; NAV.region = r; NAV.sel = null; NAV.adj = new Set();
-  applyVisibility(); if (frame) frameBox(regionBox(r), REGIONS[r].view, 28); renderAll();
+  setDrawer(false); applyVisibility(); renderAll(); if (frame) frameBox(regionBox(r), REGIONS[r].view, 28);
 }
 const BONE_JOINT = { humerus: 'shoulder', scapula: 'shoulder', clavicle: 'shoulder', ulna: 'elbow', radius: 'forearm', carpal: 'wrist', metacarpal: 'wrist', phalanx: 'wrist', femur: 'hip', hipBone: 'hip', patella: 'knee', tibia: 'knee', fibula: 'knee', talus: 'ankle', calcaneus: 'ankle', tarsal: 'ankle', metatarsal: 'ankle', toe: 'ankle', skull: 'neck', mandible: 'neck', sacrum: 'trunk', coccyx: 'trunk' };
 function jointForStruct(st) {
@@ -502,6 +502,7 @@ function jointForStruct(st) {
 const REGION_JOINT = { head: 'neck', thorax: 'trunk', core: 'trunk', ulR: 'shoulder', ulL: 'shoulder', llR: 'hip', llL: 'hip' };
 function select(id, o = {}) {
   const st = STRUCT.get(id); if (!st) return;
+  if (!LESSON.on) setDrawer(true);
   const stay3 = NAV.level === 3 && o.keepSection;
   if (!stay3) exitSection();
   NAV.sel = id; NAV.level = stay3 ? 3 : 2;
@@ -518,9 +519,8 @@ function select(id, o = {}) {
     renderHUD(); MECH_DIRTY = true;
   }
   if (stay3) startSection({ orient: NAV.section.orient, offset: 0, keepCamera: true });
-  applyVisibility();
+  applyVisibility(); renderAll();
   if (o.frame !== false && !stay3) { const b = structBox(st); const big = b.getSize(V()).length() < 0.06 ? b.expandByScalar(0.04) : b; frameBox(big, null, 26, 1.0, 1.25); }
-  renderAll();
 }
 function principal(st) {
   const pts = [];
@@ -547,7 +547,7 @@ function startSection(o = {}) {
   NAV.adj = computeAdj(st);
   applyVisibility();
   updateSectionPlane(true);
-  renderLayers();
+  renderLayers(); renderAll();
   if (!o.keepCamera) {
     const S = NAV.section, n = S.normal;
     const side = V(0, 1, 0).cross(n); if (side.lengthSq() < 1e-4) side.set(1, 0, 0); side.normalize();
@@ -556,7 +556,6 @@ function startSection(o = {}) {
     const dist = R / (Math.tan(24 * DEG / 2) * viewFrac());
     tweenCamera(S.point.clone().addScaledVector(dir, dist), S.point, 24, 1.1);
   }
-  renderAll();
 }
 function updateSectionPlane(fresh = false) {
   const S = NAV.section; if (!S) return;
@@ -591,7 +590,7 @@ function exitSection() {
   if (NAV.level === 3) NAV.level = 2;
 }
 function back() {
-  if (NAV.level === 3) { exitSection(); NAV.level = 2; applyVisibility(); const st = STRUCT.get(NAV.sel); if (st) frameBox(structBox(st), null, 26, 0.9, 1.25); renderAll(); }
+  if (NAV.level === 3) { exitSection(); NAV.level = 2; applyVisibility(); renderAll(); const st = STRUCT.get(NAV.sel); if (st) frameBox(structBox(st), null, 26, 0.9, 1.25); }
   else if (NAV.level === 2) focusRegion(NAV.region && REGIONS[NAV.region] ? NAV.region : 'thorax');
   else if (NAV.level === 1) goBody();
 }
@@ -661,6 +660,15 @@ canvas.addEventListener('dblclick', e => { if (!pickAt(e.clientX, e.clientY)) ba
 window.addEventListener('keydown', e => {
   if (e.target.matches('input:not([type=range]), select, textarea')) return;
   if (e.key === 'Escape') { if (NAV.level === 0) goBody(); else back(); }
+  else if (e.key === '/') { e.preventDefault(); openTool('atlas'); }
+});
+canvas.addEventListener('keydown', e => {   // turn and zoom without a mouse
+  const turn = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key], zoom = { '+': 0.88, '=': 0.88, '-': 1.14 }[e.key];
+  if (!turn && !zoom) return;
+  e.preventDefault();
+  const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
+  if (turn) { s.theta += turn[0]; s.phi = clamp(s.phi + turn[1], 0.05, Math.PI - 0.05); } else s.radius = clamp(s.radius * zoom, controls.minDistance, controls.maxDistance);
+  camera.position.setFromSpherical(s).add(controls.target);
 });
 
 // ─── 3.6 Material animation (fade, ghost, highlight) ─────────────────────
@@ -668,10 +676,10 @@ function animateMaterials(dt, now) {
   const k = 1 - Math.exp(-dt * 9), pulse = 0.5 + 0.5 * Math.sin(now * 0.0042);
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
-    ud.cur += (ud.target - ud.cur) * k; if (Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;
+    ud.cur += (ud.target - ud.cur) * k; if (NAV.level === 3 || Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;   // a cut opens at once: half-faded tissue cannot be cut
     const o = ud.cur, tr = o < 0.995, solid = mat.visible && mat.depthWrite;
     mat.opacity = o; mat.visible = o > 0.008;
-    if (mat.transparent !== tr) mat.transparent = tr;
+    if (mat.transparent !== tr) { mat.transparent = tr; mat.needsUpdate = true; }   // solid and see-through tissue use different shaders
     mat.depthWrite = o > 0.5;
     if (solid !== (mat.visible && mat.depthWrite)) aoPass.dirty = true;   // a structure entered or left the AO pre-pass
     const side = NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;   // the inner side of a surface is only drawn where a cut shows it
@@ -709,7 +717,7 @@ function fadeGizmoLabels(viewDir) {   // a label on an axis pointing at (or away
 // ─── 3.8 Interface ────────────────────────────────────────────────────────
 function vpSize() { return { w: viewportEl.clientWidth || 1, h: viewportEl.clientHeight || 1 }; }
 const hudEl = $('#hud');
-function hudInset() { return hudEl.hidden ? 0 : Math.min(hudEl.offsetHeight + 12, vpSize().h * 0.7); }
+function hudInset() { return Math.min(hudEl.offsetHeight + 12, vpSize().h * 0.7); }
 // The projection centre sits in the free part of the viewport: right of the lesson/section cards, above the Joint lab.
 // The frustum is widened by the covered strips (setViewOffset), and the insets ease so the view glides, never jumps.
 const stackEl = $('#overlayStack');
@@ -762,40 +770,48 @@ document.addEventListener('focusout', () => { termTip.hidden = true; });
 // rail + panels
 const app = $('#app');
 let TOOL = 'layers';
+const isPhone = () => innerWidth <= 760, isWide = () => innerWidth > 1180;   // between the two the details slide over the view
 // The rail always shows what is open, whoever opened or closed it.
 function syncRail() {
   document.querySelectorAll('.rail-btn[data-tool]').forEach(b => {
     const t = b.dataset.tool;
-    b.setAttribute('aria-pressed', t.startsWith('info') ? app.classList.contains('drawer-open') : t === TOOL && !app.classList.contains('panel-closed'));
+    b.setAttribute('aria-pressed', t === 'info' ? app.classList.contains('drawer-open') : t === TOOL && !app.classList.contains('panel-closed'));
   });
 }
 new MutationObserver(syncRail).observe(app, { attributes: true, attributeFilter: ['class'] });
-const closePanelOnPhone = () => { if (innerWidth <= 760) app.classList.add('panel-closed'); };
+const closePanelOnPhone = () => { if (isPhone()) app.classList.add('panel-closed'); };
+function setDrawer(open, asked = false) {   // follows the selection where there is room beside the view; elsewhere only when asked for
+  if (open && !asked && !isWide()) return;
+  app.classList.toggle('drawer-open', open);
+}
+function openTool(t) {
+  TOOL = t; app.classList.remove('panel-closed'); if (isPhone()) setDrawer(false);
+  syncRail();
+  for (const k of ['layers', 'atlas', 'lessons', 'glossary']) $('#tool-' + k).hidden = k !== t;
+  if (t === 'atlas') $('#q').focus();
+}
 document.querySelectorAll('.rail-btn[data-tool]').forEach(b => b.addEventListener('click', () => {
   const t = b.dataset.tool;
-  if (t === 'info' || t === 'info2') { app.classList.toggle('drawer-open'); closePanelOnPhone(); return; }
-  if (TOOL === t && !app.classList.contains('panel-closed')) app.classList.add('panel-closed');
-  else { TOOL = t; app.classList.remove('panel-closed'); if (innerWidth <= 760) app.classList.remove('drawer-open'); }
-  syncRail();
-  for (const k of ['layers', 'atlas', 'lessons', 'glossary']) $('#tool-' + k).hidden = k !== TOOL;
-  setTimeout(resize, 30);
+  if (t === 'info') { setDrawer(!app.classList.contains('drawer-open'), true); closePanelOnPhone(); }
+  else if (TOOL === t && !app.classList.contains('panel-closed')) app.classList.add('panel-closed');
+  else openTool(t);
 }));
 document.querySelector('.rail-btn[data-act="home"]').addEventListener('click', resetAll);
-if (innerWidth <= 760) { app.classList.add('panel-closed'); document.querySelector('.rail-btn[data-tool="layers"]').setAttribute('aria-pressed', 'false'); }
+$('#panelClose').addEventListener('click', () => app.classList.add('panel-closed'));
+$('#drawerClose').addEventListener('click', () => setDrawer(false));
 
 function renderLayers() {
   const el = $('#tool-layers');
-  const counts = {}; for (const st of STRUCT.values()) counts[st.layer] = (counts[st.layer] || 0) + 1;
   el.innerHTML = `
-  <section class="sec"><h2>Layers</h2><div class="sub">Peel the body from skin to nerves. Colours follow the atlas code.</div>
+  <section class="sec"><h2>Layers</h2>
     ${LAYERS.map(L => `<button class="layer" data-layer="${L.key}" aria-pressed="${LAYER_ON[L.key]}" style="color:${LAYER_HEX[L.key]}">
-      <span class="sw"></span><span class="lbl"><b>${L.name}</b><small>${L.sub}</small></span><span class="tag">${counts[L.key] || 0}</span></button>
+      <span class="sw"></span><span class="lbl">${L.name}</span></button>
       ${L.key === 'skin' ? `<div class="slider-row"><input type="range" id="skinOp" min="0.04" max="1" step="0.01" value="${SKIN_OPACITY}" aria-label="Skin opacity"><span class="num" id="skinOpV">${fmt(SKIN_OPACITY * 100)}%</span></div>` : ''}`).join('')}
   </section>
-  <section class="sec"><h2>Overlays</h2>
-    ${[['vectors', 'Lever vectors (effort, load, fulcrum)'], ['rom', 'Range-of-motion protractor'], ['planes', 'Anatomical planes'], ['wire', 'Neighbours as wireframe'], ['ruler', 'Height ruler']].map(([k, t]) => `<div class="switch-row"><span>${t}</span><button class="switch" role="switch" data-opt="${k}" aria-checked="${OPTS[k]}" aria-label="${t}"></button></div>`).join('')}
+  <section class="sec"><h2>Show</h2>
+    ${[['vectors', 'Force arrows'], ['rom', 'Movement range'], ['planes', 'Anatomical planes'], ['ruler', 'Height ruler'], ['wire', 'Neighbours as wireframe']].map(([k, t]) => `<div class="switch-row"><span>${t}</span><button class="switch" role="switch" data-opt="${k}" aria-checked="${OPTS[k]}" aria-label="${t}"></button></div>`).join('')}
   </section>
-  <section class="sec"><h2>Atlas colour code</h2>
+  <details class="sec"><summary>What the colours mean</summary>
     <div class="legend">
       <i style="background:var(--bone)"></i><span>Bone (cut: compact bone)</span>
       <i style="background:#d9a743"></i><span>Yellow marrow (cut, shaft)</span>
@@ -810,16 +826,16 @@ function renderLayers() {
       <i style="background:var(--effort)"></i><span>Effort: muscle force</span>
       <i style="background:var(--load)"></i><span>Load: weight or ground reaction</span>
     </div>
-  </section>
-  <section class="sec"><h2>How to explore</h2>
+  </details>
+  <details class="sec"><summary>How to explore</summary>
     <ol class="steps">
       <li><b>Click a region</b> to zoom in. Other regions fade.</li>
       <li><b>Click a structure</b> to isolate it. Neighbours fade to ghosts.</li>
       <li><b>Click it again</b> to cut a cross-section and see inside.</li>
-      <li>Use the <b>Joint lab</b> to move a joint and read the torque.</li>
+      <li>Open the <b>Joint lab</b> to move a joint and read the forces.</li>
     </ol>
-    <p class="small-note" style="margin-top:10px">Drag to orbit · scroll or pinch to zoom · right-drag to pan · Esc goes back a level. Educational model built from textbook values; not for clinical decisions.</p>
-  </section>`;
+    <p class="small-note" style="margin-top:10px">Drag to turn · scroll or pinch to zoom · right-drag to move · Esc goes back. On the keyboard: Tab to the model, then arrow keys, + and −; / searches. Educational model built from textbook values; not for clinical decisions.</p>
+  </details>`;
   el.querySelectorAll('.layer').forEach(b => b.addEventListener('click', () => {
     const k = b.dataset.layer; LAYER_ON[k] = !LAYER_ON[k];
     if (SAVED_LAYERS.v) SAVED_LAYERS.v[k] = LAYER_ON[k];
@@ -885,12 +901,19 @@ function renderTopbar() {
   $('#crumbs').querySelectorAll('[data-crumb]').forEach(b => b.addEventListener('click', () => {
     const c = +b.dataset.crumb; if (c === 0) goBody(); else if (c === 1) focusRegion(NAV.region); else if (c === 2) back();
   }));
-  const names = ['Body', 'Region', 'Structure', 'Section'];
-  $('#levelChip').innerHTML = `Level <span class="num">${NAV.level}</span><span class="lv-name"> of 3 · ${names[NAV.level]}</span>`;
-  $('#backBtn').disabled = NAV.level === 0;
-  $('#hint').textContent = ['Click a region of the body to zoom in.', 'Click any structure to isolate it.', 'Click the highlighted structure again to cut a cross-section.', 'Move the slice with the slider, or click another structure in the cut.'][NAV.level];
+  $('#backBtn').hidden = NAV.level === 0;
+  $('#hint').textContent = ['', 'Click any structure to isolate it.', 'Click the highlighted structure again to cut a cross-section.', 'Move the slice with the slider, or click another structure in the cut.'][NAV.level];
 }
 $('#backBtn').addEventListener('click', back);
+
+// start card: the way in, also without a mouse
+const START_NAMES = { head: 'Head & neck', thorax: 'Chest', core: 'Abdomen & back', ulR: 'Right arm', ulL: 'Left arm', llR: 'Right leg', llL: 'Left leg' };
+$('#startCard').innerHTML = `<h2>Look inside the human body</h2><p>Click any part of it, or start here:</p>
+  <div class="starts">${Object.entries(START_NAMES).map(([k, t]) => `<button class="btn" data-start="${k}">${t}</button>`).join('')}</div>
+  <div class="starts"><button class="btn primary" id="goLessons">Take a lesson</button><button class="btn" id="goSearch">Search</button></div>`;
+$('#startCard').querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => focusRegion(b.dataset.start)));
+$('#goLessons').addEventListener('click', () => openTool('lessons'));
+$('#goSearch').addEventListener('click', () => openTool('atlas'));
 
 // section card
 function renderSectionCard() {
@@ -900,7 +923,7 @@ function renderSectionCard() {
   const S = NAV.section;
   el.innerHTML = `<div class="row"><h3>Cross-section</h3><button class="btn" id="secExit">Close section</button></div>
     <div class="seg" role="group" aria-label="Cut orientation">${[['perp', 'Across the structure'], ['axial', 'Transverse'], ['sagittal', 'Sagittal'], ['coronal', 'Frontal']].map(([k, t]) => `<button data-orient="${k}" aria-pressed="${S.orient === k}">${t}</button>`).join('')}</div>
-    <div class="slider-row"><label class="small-note" for="secOff">Slice position</label><input type="range" id="secOff" min="-1" max="1" step="0.01" value="${S.offset}" aria-label="Slice position"><span class="num" id="secOffV">${sgn(S.offset * 100, 0)}%</span></div>
+    <div class="slider-row"><label class="small-note" for="secOff">Slice</label><input type="range" id="secOff" min="-1" max="1" step="0.01" value="${S.offset}" aria-label="Slice position"><span class="num" id="secOffV">${sgn(S.offset * 100, 0)}%</span></div>
     <p class="small-note" style="margin-top:4px">Slice through ${esc(structName(STRUCT.get(NAV.sel)))}. <span id="secCount">${NAV.sliceList.length}</span> structures cut. Cut faces show tissue: fascicles in muscle, compact bone, marrow, fat.</p>`;
   $('#secExit').addEventListener('click', back);
   el.querySelectorAll('[data-orient]').forEach(b => b.addEventListener('click', () => { S.orient = b.dataset.orient; S.sign = 0; updateSectionPlane(true); applyVisibility(); renderSectionCard(); renderDrawer(); }));
@@ -1095,18 +1118,19 @@ function microTab(st) {
   return html;
 }
 function renderDrawer() {
-  const el = $('#drawer'), st = STRUCT.get(NAV.sel);
+  const el = $('#drawerBody'), st = STRUCT.get(NAV.sel);
   if (!st || NAV.level < 2) {
+    const working = MECH.show ? maTable(MR) : '';
     if (NAV.level === 1 && NAV.region) {
       const list = [...STRUCT.values()].filter(o => o.region === NAV.region).sort((a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer] || structName(a).localeCompare(structName(b)));
       const groups = {}; list.forEach(o => (groups[o.layer] = groups[o.layer] || []).push(o));
       el.innerHTML = `<div class="d-head"><div class="d-kind"><span class="chip">Region</span><span>${list.length} structures</span></div><h2 class="d-title">${esc(REGIONS[NAV.region].name)}</h2></div>
-        <div class="d-body"><p class="plain">Click a structure in the viewport, or pick it from the list. Everything outside this region is faded.</p>
+        <div class="d-body">${working}<p class="plain">Click a structure in the viewport, or pick it from the list. Everything outside this region is faded.</p>
         ${Object.entries(groups).map(([k, arr]) => `<div><div class="plain-label">${LAYERS.find(l => l.key === k).name} · ${arr.length}</div><div class="list">${arr.map(o => `<button data-sid="${o.id}"><span class="dot" style="background:${LAYER_HEX[o.layer]}"></span><span class="nm">${esc(structName(o))}</span><span class="meta"></span></button>`).join('')}</div></div>`).join('')}</div>`;
     } else {
       const counts = {}; for (const o of STRUCT.values()) counts[o.layer] = (counts[o.layer] || 0) + 1;
       el.innerHTML = `<div class="d-head"><div class="d-kind"><span class="chip">Overview</span><span>Anatomical position</span></div><h2 class="d-title">The human body, layer by layer</h2></div>
-        <div class="d-body">
+        <div class="d-body">${working}
           <p class="plain">A rigged model you can take apart: ${counts.bone} bones and bone groups, ${counts.muscle} muscles with real origins and insertions, ${counts.nerve} nerves and ${(counts.artery || 0) + (counts.vein || 0)} vessels. Every joint moves, and every muscle recalculates its moment arm as it does.</p>
           ${factRows([
             ['Adult skeleton', '<span class="mono">206</span> bones: 80 axial, 126 appendicular'],
@@ -1115,15 +1139,13 @@ function renderDrawer() {
             ['Blood', `about <span class="mono">${fmt(MECH.mass * 0.07, 1)} L</span> (7% of body mass)`],
             ['Nerves', '31 pairs of spinal nerves, 12 pairs of cranial nerves'],
           ])}
-          <div class="note"><h4>Start here</h4>Hover the body: each region lights up. Click one to zoom in. Or open <b>Lessons</b> in the rail for a guided tour of levers, nerves and cross-sections.</div>
-          ${maTable(MR)}
         </div>`;
     }
   } else {
     const I = st.info || {};
     const j = jointForStruct(st);
     el.innerHTML = `<div class="d-head">
-      <div class="d-kind"><span class="chip"><i style="background:${LAYER_HEX[st.layer]}"></i>${esc(kindOf(st))}</span>${st.side !== 'C' ? `<span>${sideName(st.side)} side</span>` : ''}${I.group ? `<span>· ${esc(I.group)}</span>` : ''}</div>
+      <div class="d-kind"><span class="chip"><i style="background:${LAYER_HEX[st.layer]}"></i>${esc(kindOf(st))}</span><span>${[st.side !== 'C' && sideName(st.side) + ' side', I.group && esc(I.group)].filter(Boolean).join(' · ')}</span></div>
       <h2 class="d-title">${esc(structName(st))}</h2>${I.latin ? `<div class="d-latin">${esc(I.latin)}</div>` : ''}
       <div class="d-actions">${NAV.level === 3 ? '<button class="btn" id="dSec">Close section</button>' : '<button class="btn primary" id="dSec">Cut cross-section</button>'}${j ? `<button class="btn" data-joint="${j}">Analyse the ${esc(JOINTS[j].name.toLowerCase())}</button>` : ''}</div></div>
       <div class="tabs" role="tablist">${[['anat', 'Anatomy'], ['mech', 'Mechanics'], ['micro', 'Micro-anatomy']].map(([k, t]) => `<button role="tab" data-tab="${k}" aria-selected="${DRAWER_TAB === k}">${t}</button>`).join('')}</div>
@@ -1195,14 +1217,15 @@ function renderHUD() {
     MECH.mass = +e.target.value; $('#scopeM').textContent = `${MECH.mass} kg`;
     setBuild(MECH.mass); updateSoft(true);   // the body fills out or slims down with the slider
     MECH_DIRTY = true; syncHUD();
-    if (STRUCT.get(NAV.sel)?.kind === 'skin') { const sc = $('#drawer').scrollTop; renderDrawer(); $('#drawer').scrollTop = sc; }
+    if (STRUCT.get(NAV.sel)?.kind === 'skin') { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; }
   });
   $('#effSel').addEventListener('change', e => { MECH.effort = e.target.value; MECH_DIRTY = true; });
   syncHUD();
 }
 $('#jointSel').addEventListener('change', e => { MECH.joint = e.target.value; const J = JOINTS[MECH.joint]; MECH.scenario = 'open'; MECH.dof = J.dofs[0].k; MECH.effort = J.effort[MECH.dof] || 'auto'; renderHUD(); MECH_DIRTY = true; });
-function setHudCollapsed(c) {
-  hudEl.classList.toggle('collapsed', c); $('#hudToggle').textContent = c ? 'Expand' : 'Collapse'; $('#hudToggle').setAttribute('aria-expanded', !c); setTimeout(resize, 20);
+function setHudCollapsed(c) {   // the arrows and the protractor belong to the lab: they come and go with it
+  hudEl.classList.toggle('collapsed', c); $('#hudToggle').textContent = c ? 'Joint lab: move a joint, see the forces' : 'Close'; $('#hudToggle').setAttribute('aria-expanded', !c);
+  MECH.show = !c; MECH_DIRTY = true;
 }
 $('#hudToggle').addEventListener('click', () => setHudCollapsed(!hudEl.classList.contains('collapsed')));
 function syncHUD() {
@@ -1291,7 +1314,7 @@ function updateHUDValues() {
   const a = $('#answer');
   if (a) {
     a.innerHTML = answerHTML(R);
-    a.querySelector('[data-showwork]')?.addEventListener('click', () => { DRAWER_TAB = 'mech'; if (innerWidth <= 1180) app.classList.add('drawer-open'); renderDrawer(); $('#drawer').scrollTop = 0; });
+    a.querySelector('[data-showwork]')?.addEventListener('click', () => { DRAWER_TAB = 'mech'; setDrawer(true, true); renderDrawer(); $('#drawerBody').scrollTop = 0; });
   }
   leverSVG(R);
 }
@@ -1316,26 +1339,26 @@ function resetAll() {
 function startLesson(id) {
   const L = LESSONS.find(x => x.id === id); if (!L) return;
   Object.assign(LESSON, { on: true, L, i: 0, free: false });
-  neutralPose(); defaultLayers(); applyVisibility();   // no pose or hidden layer left over from the last lesson
-  if (innerWidth <= 760) app.classList.add('panel-closed');
+  neutralPose(); defaultLayers(); setHudCollapsed(true); setDrawer(false); app.classList.add('panel-closed'); applyVisibility();   // nothing left over from the last lesson
   runStep();
 }
 function runStep() {
   const { L, i } = LESSON, st = L.steps[i];
   LESSON.free = LESSON.tab = false;
-  const el = $('#lessonCard'); el.hidden = false;   // shown first, so the step's camera frames around it
-  try { st.run && st.run(); } catch (err) { console.error(err); }
-  el.innerHTML = `<div class="eyebrow"><span>${esc(L.title)}</span><span class="num">${i + 1} / ${L.steps.length}</span></div><h3>${esc(st.t)}</h3><div class="body">${st.b}</div>${st.live ? '<div class="live" id="lessonLive"></div>' : ''}${LESSON.tab && innerWidth <= 1180 ? '<button class="linkbtn" id="lDetails">Open details</button>' : ''}
+  const el = $('#lessonCard'); el.hidden = false; $('#startCard').hidden = true;
+  el.innerHTML = `<div class="eyebrow"><span>${esc(L.title)}</span><span class="num">${i + 1} / ${L.steps.length}</span></div><h3>${esc(st.t)}</h3><div class="body">${st.b}</div>${st.live ? '<div class="live" id="lessonLive"></div>' : ''}<button class="linkbtn" id="lDetails" hidden>Open details</button>
     <div class="lesson-nav"><div class="dots">${L.steps.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
     <button class="btn" id="lPrev" ${i === 0 ? 'disabled' : ''}>Back</button>${i < L.steps.length - 1 ? '<button class="btn primary" id="lNext">Next</button>' : '<button class="btn primary" id="lNext">Finish</button>'}<button class="btn" id="lExit" aria-label="Close lesson">Close</button></div>`;
   $('#lPrev').addEventListener('click', () => { LESSON.i--; runStep(); $(LESSON.i ? '#lPrev' : '#lNext').focus({ preventScroll: true }); });
   $('#lNext').addEventListener('click', () => { if (LESSON.i < L.steps.length - 1) { LESSON.i++; runStep(); $('#lNext').focus({ preventScroll: true }); } else endLesson(); });
   $('#lExit').addEventListener('click', endLesson);
-  $('#lDetails')?.addEventListener('click', () => { closePanelOnPhone(); app.classList.add('drawer-open'); });
+  $('#lDetails').addEventListener('click', () => { closePanelOnPhone(); setDrawer(true, true); });
+  try { st.run && st.run(); } catch (err) { console.error(err); }   // after the card is filled, so the step's camera frames around it
+  $('#lDetails').hidden = !LESSON.tab || isWide();
   updateLessonLive();
 }
 function endLesson() {
-  LESSON.on = false; $('#lessonCard').hidden = true;
+  LESSON.on = false; $('#lessonCard').hidden = true; renderAll();
   if (OPTS.planes) API.planes(false);
 }
 function updateLessonLive() {
@@ -1349,7 +1372,7 @@ const API = {
     neutralPose();
     Object.assign(LAYER_ON, { skin: true, bone: true, muscle: true, nerve: true, artery: true, vein: true }); SKIN_OPACITY = 0.18; SAVED_LAYERS.v = null;
     Object.assign(MECH, { joint: 'elbow', side: 'R', dof: 'flex', scenario: 'open', effort: 'biceps' });
-    renderLayers(); renderHUD(); goBody();
+    setHudCollapsed(true); renderLayers(); renderHUD(); goBody();
   },
   planes(on) { OPTS.planes = on; applyVisibility(); renderLayers(); },
   view(dir, dist, target) {   // lesson distances are written for a free area half the frame tall; scale to the real one
@@ -1363,7 +1386,7 @@ const API = {
     const J = JOINTS[key]; MECH.joint = key; if (side !== 'C') MECH.side = side;
     MECH.scenario = o.scenario || 'open'; MECH.dof = o.dof || J.dofs[0].k; MECH.effort = o.effort || J.effort[MECH.dof] || 'auto';
     if (o.load != null) MECH.ext[key] = o.load;
-    if (!(LESSON.on && innerWidth <= 760)) setHudCollapsed(false);   // on phones the lesson card needs the screen
+    setHudCollapsed(LESSON.on && isPhone()); MECH.show = true;   // on phones the lesson card needs the screen
     renderHUD(); MECH_DIRTY = true;
   },
   pose(side, joint, vals, dur = 0.9) {
@@ -1377,7 +1400,7 @@ const API = {
     if (SAVED_LAYERS.v) Object.assign(SAVED_LAYERS.v, LAYER_ON);
     renderLayers(); applyVisibility();
   },
-  tab(name) { DRAWER_TAB = name; LESSON.tab = true; renderDrawer(); },
+  tab(name) { DRAWER_TAB = name; LESSON.tab = true; setDrawer(true); renderDrawer(); },
   liveLine() { return findingText(MR, false); },
   liveFormula() {
     const R = MR; if (!R || R.none || !R.ok) return findingText(R, false);
@@ -1390,7 +1413,7 @@ const API = {
   },
 };
 
-function renderAll() { renderTopbar(); renderDrawer(); renderSectionCard(); MECH_DIRTY = true; }
+function renderAll() { $('#startCard').hidden = NAV.level > 0 || LESSON.on; renderTopbar(); renderDrawer(); renderSectionCard(); MECH_DIRTY = true; }
 
 // ─── 3.9 Boot + render loop ───────────────────────────────────────────────
 let lastT = performance.now(), lastSlow = 0, drawerTimer = 0;
@@ -1399,7 +1422,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) { updateSectionPlane(); const n = $('#secCount'); if (n) n.textContent = NAV.sliceList.length; } }
   if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
-  if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawer').scrollTop; renderDrawer(); $('#drawer').scrollTop = sc; } }
+  if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
   if (hoverEvt) { setHover(pickAt(hoverEvt.clientX, hoverEvt.clientY), hoverEvt); hoverEvt = null; }
   easeInsets(dt);
@@ -1413,6 +1436,7 @@ function frame(now) {
   renderScene(w, h);
   camera.layers.enableAll();   // CSS2D labels test the camera's layers
   labelRenderer.render(scene, camera);
+  if (isPhone() && INSET.tT) return;   // no room for the direction cross beside a card
   const gs = 112;
   gCam.position.set(0, 0, 5.6).applyQuaternion(camera.quaternion); gCam.quaternion.copy(camera.quaternion);
   fadeGizmoLabels(gCam.position.clone().normalize());
@@ -1443,7 +1467,8 @@ function renderScene(w, h) {
   camera.layers.set(2); renderer.render(scene, camera);
   scene.background = bg;
 }
-function boot() {
+async function boot() {
+  await stage(0.92, 'Setting the joints');
   for (const st of STRUCT.values()) for (const m of st.meshes) PICKABLES.push(m);
   scene.traverse(o => {   // index every anatomical mesh: id, metadata, bounding box
     if (o.isMesh && o.userData.sid) {
@@ -1473,8 +1498,6 @@ function boot() {
       return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height };
     },
   };
-  if (innerWidth <= 1180) { app.classList.add('panel-closed'); document.querySelectorAll('.rail-btn[data-tool]').forEach(x => x.setAttribute('aria-pressed', 'false')); }
-  if (innerWidth <= 760) { hudEl.classList.add('collapsed'); $('#hudToggle').textContent = 'Expand'; $('#hudToggle').setAttribute('aria-expanded', 'false'); }
   body.updateMatrixWorld(true);
   const top = bodyBox().max.y; MECH.height = Math.round(top * 100);
   $('#scopeH').textContent = `${MECH.height} cm`;
@@ -1482,16 +1505,19 @@ function boot() {
   for (const m of STRUCT.get('skin').meshes) { m.layers.set(1); if (m.userData.region === 'head') SHELL.face = m.material; }
   SHELL.eyes = ['R', 'L'].flatMap(k => STRUCT.get('eyeball.' + k).meshes);
   scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });   // lights must reach every pass
-  renderLayers(); renderAtlas(); renderLessons(); renderGlossary(); renderHUD();
+  renderLayers(); renderAtlas(); renderLessons(); renderGlossary(); renderHUD(); setHudCollapsed(true);
   applyVisibility(); resize();
   const b = bodyBox(); const sph = b.getBoundingSphere(new THREE.Sphere());
   controls.target.copy(sph.center); camera.position.copy(sph.center).add(V(0.27, 0.1, 1).normalize().multiplyScalar(4.2));
   frameBox(b, [0.27, 0.1, 1], 30, 0.01);
   renderAll();
+  await stage(0.97, 'Lighting the scene');
+  await SHADERS_READY;
+  compileTissue(THREE.FrontSide, true); compileTissue(THREE.DoubleSide, false);   // for the first click and the first cut
   $('#loading').hidden = true;
   requestAnimationFrame(frame);
 }
-try { boot(); } catch (err) {
+try { await boot(); } catch (err) {
   console.error(err);
   const l = $('#loading'); l.classList.add('err'); l.textContent = `The 3D model failed to start: ${err.message}. Try a browser with WebGL 2 enabled.`;
 }

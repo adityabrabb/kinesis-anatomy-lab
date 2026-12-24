@@ -12,6 +12,8 @@ const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeA
 // 00-bones.js holds scanned bone shapes in the space of the joint frame each one hangs from (made by tools/bones). They take
 // the place of the modelled ones in attachMesh(); right-side bones are mirrored for the left through a stored matrix.
 const unpack = data => new Response(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
+const stage = (share, text) => { progress(share, text); return new Promise(r => setTimeout(r, 20)); };   // lets the page paint between the long steps of the build
+await stage(0.62, 'Unpacking the bones');
 const REAL_BYTES = await unpack(REAL_DATA);
 function realBone(key) {   // BufferGeometry in frame space, or null when this part has no scanned shape
   const h = REAL_HEAD[key]; if (!h) return null;
@@ -26,10 +28,11 @@ function realBone(key) {   // BufferGeometry in frame space, or null when this p
 }
 
 function insideBone(st) {   // spongy bone and marrow, made when a cut is opened for the first time
-  if (st.kind !== 'bone' || st.filled || !st.meshes[0]) return; st.filled = true;
+  if (st.kind !== 'bone' || st.filled) return; st.filled = true;
+  const shell = st.meshes.find(m => m.material.userData.tissue === TISSUE.bone); if (!shell) return;   // not a rib's cartilage, which hangs from another frame
   for (const [part, key] of [['spongy', 'spongy'], ['marrow', 'marrowY']]) {
     const g = realBone(`${st.id}#${part}`); if (!g) continue;
-    const m = ride(st.meshes[0].parent, g, st, key); m.userData.bbox = g.boundingBox; st.meshes.push(m);
+    const m = ride(shell.parent, g, st, key); m.userData.bbox = g.boundingBox; st.meshes.push(m);
   }
 }
 
@@ -41,7 +44,6 @@ renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
-renderer.localClippingEnabled = true;
 renderer.autoClear = false;
 renderer.setClearColor(0x0d0d0f, 1);
 
@@ -143,7 +145,6 @@ class TissueAOPass extends GTAOPass {
   }
 }
 const aoPass = new TissueAOPass(scene, camera, 1, 1);
-aoPass.normalMaterial.clippingPlanes = null;   // set once CLIP exists (below)
 aoPass.normalMaterial.side = THREE.FrontSide;
 aoPass.updateGtaoMaterial({ radius: 0.028, distanceExponent: 1.6, thickness: 0.35, scale: 1.0, samples: 8 });
 aoPass.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 });
@@ -155,8 +156,6 @@ aoPass.blendIntensity = 0.7;
 // (muscle fascicles, nerve fascicles, trabecular bone).
 const CAP_ON = { value: 0 }, CUT = { value: new THREE.Vector4(0, -1, 0, 1000) };
 const clipPlane = new THREE.Plane(V(0, -1, 0), 1000);   // parked far away until a section is cut
-const CLIP = [clipPlane];
-aoPass.normalMaterial.clippingPlanes = CLIP;
 // surf: surface micro-detail. 1 = fibres running along the structure (muscle, tendon, nerve), 2 = porous bone, 3 = skin.
 // coat: wet clearcoat over living tissue; sheen: the velvet scatter of skin.
 const TISSUE = {
@@ -179,12 +178,12 @@ const TISSUE = {
   brow:    { color: 0x6b4a34, cap: 0x6b4a34, rough: 0.95 },
   skin:    { color: 0xe2a98a, cap: 0xefd27c, rough: 0.6, rim: 0.45, rimColor: 0xffc9ad, surf: 3, sheen: 0.7 },
 };
-const SHADER_KEY = 'kinesis-tissue-6';
+const SHADER_KEY = 'kinesis-tissue-8';
 function tissueMaterial(t) {
   // standard PBR (a clearcoat layer doubled the shading cost); wet tissue gets a lower roughness instead
   const m = new THREE.MeshStandardMaterial({
     color: t.color, roughness: (t.rough ?? 0.6) - (t.coat || 0) * 0.16, metalness: 0, vertexColors: !!t.vc,
-    side: THREE.DoubleSide, clippingPlanes: CLIP,
+    side: THREE.DoubleSide,
   });
   const cap = new THREE.Color(t.cap ?? t.color), host = new THREE.Color(t.host ?? 0);
   const rimColor = new THREE.Color(t.rimColor ?? 0xffffff);
@@ -200,8 +199,11 @@ function tissueMaterial(t) {
     sh.uniforms.uFib = { value: t.fib || 0.002 };
     m.userData.shader = sh;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute vec4 fib;\nattribute vec3 fibU, fibV, rest;\nvarying vec4 vFib;\nvarying vec3 vFibU, vFibV, vRest;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib; vFibU = fibU; vFibV = fibV; vRest = rest;');
+      .replace('#include <common>', '#include <common>\nuniform float uSurf, uCapOn;\nvarying vec3 vWPos;\nattribute vec4 fib;\nattribute vec3 fibU, fibV, rest;\nvarying vec4 vFib;\nvarying vec3 vFibU, vFibV, vRest;')
+      .replace('#include <project_vertex>', `#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib; vFibU = fibU; vFibV = fibV; vRest = rest;
+if (uSurf > 2.5 && uCapOn > 0.5 && dot(transformedNormal, mvPosition.xyz) < 0.0) {   // in a cut the skin facing the viewer counts as 30 mm nearer, so no muscle breaks through it
+  vec4 near = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.03 / length(mvPosition.xyz)), 1.0); gl_Position.z = near.z / near.w * gl_Position.w;
+}`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vWPos, vFibU, vFibV, vRest; varying vec4 vFib;
@@ -238,6 +240,10 @@ float kCell(vec3 p) {
   }
   return sqrt(d2) - sqrt(d1);
 }`)
+      .replace('#include <clipping_planes_fragment>', `
+#ifdef DOUBLE_SIDED
+if (uCapOn > 0.5 && dot(uCut.xyz, vWPos) + uCut.w < 0.0) discard;   // the half that was cut away
+#endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 // surface micro-detail: a height field, kept as its slope on screen (kG, metres per pixel), and albedo shading that follows it
 vec2 kG = vec2(0.0);
@@ -283,18 +289,30 @@ if (uSurf > 0.5) normal = kBump(-vViewPosition, normal, kG);`)
 }
 #include <opaque_fragment>`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
+#ifdef DOUBLE_SIDED
 if (uCapOn > 0.5 && uInner > 0.5 && gl_FrontFacing) gl_FragColor = linearToOutputTexel(vec4(uHost, 1.0));   // tissue inside another, seen past the cut: here the cut runs through the outer one
 else if (uCapOn > 0.5 && !gl_FrontFacing) {
   vec3 c = uCap, eye = cameraPosition - vWPos, P = vWPos + eye * clamp(-(dot(uCut.xyz, vWPos) + uCut.w) / dot(uCut.xyz, eye), 0.0, 1.0);   // the spot on the cut itself
-  if (uPattern > 0.5 && uPattern < 1.5) { float e = kCell(P * 240.0); c *= mix(0.6, 1.0, smoothstep(0.02, 0.1, e)); }
-  else if (uPattern > 1.5 && uPattern < 2.5) { float e = kCell(P * 1150.0); c = mix(c * 0.7, c, smoothstep(0.03, 0.12, e)); }
-  else if (uPattern > 2.5) { float e = kCell(P * 700.0); c = mix(vec3(0.93, 0.89, 0.8), c, smoothstep(0.03, 0.1, e)); }
+  if (uPattern > 0.5) {   // 1 = muscle bundles, 2 = nerve bundles, 3 = spongy bone
+    float e = kCell(P * (uPattern < 1.5 ? 240.0 : uPattern < 2.5 ? 1150.0 : 700.0));
+    c = uPattern < 1.5 ? c * mix(0.6, 1.0, smoothstep(0.02, 0.1, e)) : uPattern < 2.5 ? c * mix(0.7, 1.0, smoothstep(0.03, 0.12, e)) : mix(vec3(0.93, 0.89, 0.8), c, smoothstep(0.03, 0.1, e));
+  }
   gl_FragColor = linearToOutputTexel(vec4(c, 1.0));
-}`);
+}
+#endif`);
   };
   m.customProgramCacheKey = () => SHADER_KEY;
   return m;
 }
+// Shaders are compiled ahead of use, side by side in the driver: compiled at first sight they froze the page for seconds. Outside a cut tissue is
+// drawn one-sided (skin always two-sided), and a fading structure needs a see-through variant. The samples stay, as they keep the programs alive.
+const SHADER_SAMPLES = [];
+function compileTissue(side, transparent) {
+  const g = new THREE.Group(); SHADER_SAMPLES.push(g);
+  for (const t of [TISSUE.bone, TISSUE.muscle]) { const m = tissueMaterial(t); m.side = side; m.transparent = transparent; g.add(new THREE.Mesh(new THREE.BufferGeometry(), m)); }
+  return renderer.compileAsync(g, camera, scene);
+}
+const SHADERS_READY = Promise.all([compileTissue(THREE.FrontSide, false), compileTissue(THREE.DoubleSide, true)]);   // the driver works on them while the body is built
 
 // ─── 2.3 Geometry kit ─────────────────────────────────────────────────────
 function ell(rx, ry, rz, c, seg = 14) { const g = new THREE.SphereGeometry(1, seg, Math.max(8, Math.round(seg * 0.7))); g.scale(rx, ry, rz); g.translate(c.x, c.y, c.z); return g; }
@@ -633,6 +651,7 @@ for (const sd of SIDES) {
 }
 
 // ─── 2.7 Bones ────────────────────────────────────────────────────────────
+await stage(0.68, 'Placing 206 bones');
 // Every bone, tooth and disc is a scanned shape (00-bones.js), stored in the space of the joint it rides on.
 function boneStruct(id, base, info, region, side, extra = {}) {
   return defStruct(Object.assign({ id, base, kind: 'bone', layer: 'bone', region, side, info }, extra));
@@ -940,6 +959,7 @@ class Soft {   // one muscle on one side, all its parts in one mesh
 }
 
 // ─── 2.9 Muscles ──────────────────────────────────────────────────────────
+await stage(0.74, 'Attaching the muscles');
 const C_TENDON = new THREE.Color(0xd8c6a9);
 const drawn = (st, sw) => { if (!SOFT_PARTS.has(st.base)) return addSweepMesh(st, sw, 'muscle'); sw.struct = st; st.sweeps.push(sw); SWEEPS.push(sw); };   // a scanned muscle keeps its sweeps as lines of pull
 function bellyW(t, tp, td) { if (t <= tp || t >= 1 - td) return 0; const u = (t - tp) / (1 - tp - td); return Math.pow(Math.sin(Math.PI * u), 0.75); }
@@ -996,6 +1016,7 @@ for (const sd of SIDES) {   // eyeball: size and place from the scan; white, iri
 new Soft(defStruct({ id: 'diaphragm', base: 'diaphragm', kind: 'muscle', layer: 'muscle', region: 'thorax', side: 'C', info: DIAPHRAGM }), 'R');   // a dome under the lungs, one mesh for both sides
 
 // ─── 2.10 Nerves ──────────────────────────────────────────────────────────
+await stage(0.84, 'Laying nerves and vessels');
 function nerveStruct(id, base, side) {
   const N = NERVES[base];
   return defStruct({ id, base, kind: 'nerve', layer: 'nerve', region: regionFor(N.region, side), side, info: N });
@@ -1044,6 +1065,7 @@ for (const side of ['R', 'L']) {   // brain: folded surface, stem and cerebellum
 }
 
 // ─── 2.12 Skin envelope (Layer 0) ─────────────────────────────────────────
+await stage(0.88, 'Fitting the skin');
 const SKIN_ST = defStruct({ id: 'skin', base: 'skin', kind: 'skin', layer: 'skin', region: 'body', side: 'C', info: SKIN });
 // One scanned skin (00-skin.js, made by tools/bones/skin.py) that follows the joints: every vertex rides on up to four bones,
 // weighted. It is cut into six pieces by body region, so each region can fade by itself; the pieces share their vertices.

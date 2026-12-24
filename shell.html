@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <style>
-/* Layout: icon rail | tool panel | stage (top bar, WebGL viewport, Joint lab HUD) | structure drawer.
+/* Layout: rail | tool panel | stage (top bar, WebGL viewport, Joint lab) | structure details. Only the rail and the stage show at first.
    Style: data terminal (dark, deliberate single theme). Colour lives on the anatomy (the data):
    the atlas colour code below. Chrome stays neutral; every selection is one 1px accent line. */
 :root {
@@ -22,7 +22,7 @@
   --control: #3a3a3e;
   --viewport: #0d0d0f;
   --text: #ffffff;
-  --muted: #8f9197;
+  --muted: #a2a4ab;
   --accent: #4a8ad6;
   --positive: #44a282;
   --negative: #e5566f;
@@ -52,7 +52,7 @@
 html, body { height: 100%; }
 body {
   margin: 0; background: var(--ground); color: var(--text);
-  font-family: var(--font); font-size: 13px; line-height: 20px;
+  font-family: var(--font); font-size: 14px; line-height: 21px;
   -webkit-font-smoothing: antialiased; overflow: hidden;
 }
 button, input, select { font: inherit; color: inherit; }
@@ -64,12 +64,15 @@ h1, h2, h3, p { margin: 0; }
 h1, h2, h3 { text-wrap: balance; }
 
 #app {
+  --panel: 280px; --drawer: 0px;
   height: 100%;
   display: grid;
-  grid-template-columns: 55px 248px minmax(0, 1fr) 360px;
+  grid-template-columns: 76px var(--panel) minmax(0, 1fr) var(--drawer);
+  grid-template-rows: minmax(0, 1fr);
 }
-#app.panel-closed { grid-template-columns: 55px 0 minmax(0, 1fr) 360px; }
-#app.panel-closed #panel { visibility: hidden; }
+#app.panel-closed { --panel: 0px; }
+#app.drawer-open { --drawer: 368px; }
+#app.panel-closed #panel, #app:not(.drawer-open) #drawer { visibility: hidden; }
 
 /* ── rail ── */
 #rail {
@@ -78,45 +81,39 @@ h1, h2, h3 { text-wrap: balance; }
 }
 .brand { width: 36px; height: 36px; display: grid; place-items: center; margin-bottom: 14px; }
 .rail-btn {
-  width: 40px; height: 40px; border-radius: 8px; display: grid; place-items: center;
+  width: 64px; height: 54px; border-radius: 8px; display: grid; place-items: center; align-content: center; gap: 4px;
   color: var(--muted); position: relative;
 }
-.rail-btn svg { width: 18px; height: 18px; }
+.rail-btn svg { width: 20px; height: 20px; }
 .rail-btn:hover { color: #d6d7da; background: var(--raised); }
 .rail-btn[aria-pressed="true"] { color: #fff; }
 .rail-btn[aria-pressed="true"]::after {
-  content: ""; position: absolute; right: -8px; top: 8px; bottom: 8px; width: 1px; background: var(--accent);
+  content: ""; position: absolute; right: -7px; top: 8px; bottom: 8px; width: 2px; background: var(--accent);
 }
-.rail-sep { width: 20px; height: 1px; background: var(--border); margin: 8px 0; }
 .rail-spacer { flex: 1; }
-.rail-btn .tip {
-  position: absolute; left: 50px; top: 50%; transform: translateY(-50%); white-space: nowrap;
-  background: var(--raised); color: #fff; font-size: 12px; padding: 4px 8px; border-radius: 4px;
-  box-shadow: var(--shadow); pointer-events: none; opacity: 0; transition: opacity .12s;
-}
-.rail-btn:hover .tip, .rail-btn:focus-visible .tip { opacity: 1; }
-.rail-label { display: none; }
+.rail-label { font-size: 12px; line-height: 14px; }
 
 /* ── side panel ── */
 #panel { background: var(--surface); border-right: 1px solid var(--border); overflow: auto; overscroll-behavior: contain; }
-.panel-head { padding: 18px 16px 14px; border-bottom: 1px solid var(--rule); }
+.panel-head { padding: 16px 16px 14px; border-bottom: 1px solid var(--rule); position: relative; }
+.close { position: absolute; top: 10px; right: 10px; width: 32px; height: 32px; border-radius: 50%; color: var(--muted); font-size: 20px; line-height: 32px; z-index: 2; }
+.close:hover { background: var(--raised); color: #fff; }
 .panel-head .product { font-size: 16px; font-weight: 600; line-height: 22px; }
 .panel-head .scope { color: var(--muted); font-size: 12px; margin-top: 2px; }
-.credit { color: var(--muted); font-size: 11px; line-height: 1.5; padding: 16px; }
+.credit { color: var(--muted); font-size: 12px; line-height: 1.5; padding: 16px; }
 .credit a { color: inherit; }
 .sec { padding: 14px 16px 16px; border-bottom: 1px solid var(--rule); }
-.sec > h2 { font-size: 13px; font-weight: 600; margin-bottom: 8px; color: #fff; }
+.sec > h2, .sec > summary { font-size: 14px; font-weight: 600; margin-bottom: 8px; color: #fff; }
 .sec > .sub { color: var(--muted); font-size: 12px; margin: -6px 0 10px; }
 .layer {
-  display: grid; grid-template-columns: 12px minmax(0,1fr) auto; align-items: center; gap: 10px;
+  display: grid; grid-template-columns: 14px minmax(0,1fr); align-items: center; gap: 12px;
   min-height: 40px; width: 100%; text-align: left; padding: 4px 0;
 }
-.layer .sw { width: 12px; height: 12px; border-radius: 3px; border: 1.5px solid currentColor; }
-.layer .lbl { display: flex; flex-direction: column; min-width: 0; }
-.layer .lbl b { font-weight: 500; color: var(--muted); width: max-content; border-bottom: 1px solid transparent; line-height: 18px; }
-.layer .lbl small { font-size: 12px; color: var(--muted); line-height: 16px; }
-.layer .tag { font-family: var(--mono); font-size: 11px; color: var(--muted); }
-.layer[aria-pressed="true"] .lbl b { color: #fff; border-bottom-color: var(--accent); }
+details.sec > summary { cursor: pointer; margin-bottom: 0; }
+details.sec[open] > summary { margin-bottom: 12px; }
+.layer .sw { width: 14px; height: 14px; border-radius: 3px; border: 1.5px solid currentColor; }
+.layer .lbl { color: var(--muted); }
+.layer[aria-pressed="true"] .lbl { color: #fff; }
 .layer[aria-pressed="true"] .sw { background: currentColor; }
 .slider-row { display: grid; grid-template-columns: minmax(0,1fr) 44px; gap: 10px; align-items: center; padding-left: 22px; }
 .slider-row .num { text-align: right; color: var(--muted); font-size: 12px; }
@@ -126,7 +123,7 @@ h1, h2, h3 { text-wrap: balance; }
 .switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 50%; background: #bdbdc0; transition: transform .15s; }
 .switch[aria-checked="true"] { background: #e8e8ea; }
 .switch[aria-checked="true"]::after { transform: translateX(12px); background: #131217; }
-.legend { display: grid; grid-template-columns: 12px minmax(0,1fr); gap: 6px 10px; align-items: center; font-size: 12px; color: #cfd0d3; }
+.legend { display: grid; grid-template-columns: 12px minmax(0,1fr); gap: 6px 10px; align-items: center; font-size: 13px; color: #cfd0d3; }
 .legend i { width: 12px; height: 12px; border-radius: 3px; display: block; }
 .steps { margin: 0; padding-left: 18px; color: #cfd0d3; display: grid; gap: 6px; font-size: 12.5px; }
 .steps b { color: #fff; font-weight: 600; }
@@ -166,7 +163,6 @@ dl.gloss dd { margin: 2px 0 0; color: #cfd0d3; font-size: 12.5px; line-height: 1
   background: var(--ground); border-bottom: 1px solid var(--border);
 }
 #backBtn { height: 32px; padding: 0 12px; border-radius: var(--radius-control); border: 1px solid var(--control); color: #e6e6e8; white-space: nowrap; }
-#backBtn:disabled { color: #8f9197; border-color: var(--border); cursor: default; }
 .crumbs { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 16px; font-weight: 600; white-space: nowrap; overflow: hidden; }
 .crumbs { flex: 0 1 auto; }
 .crumbs button { color: var(--muted); font-weight: 600; flex: 0 20 auto; min-width: 5ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -174,13 +170,8 @@ dl.gloss dd { margin: 2px 0 0; color: #cfd0d3; font-size: 12.5px; line-height: 1
 .crumbs button:hover { color: #fff; }
 .crumbs .sep { color: #55575c; font-weight: 400; flex: none; }
 .crumbs h1 { font-size: 16px; font-weight: 600; flex: 0 1 auto; min-width: 8ch; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.level-chip {
-  flex: none; height: 24px; padding: 0 10px; border-radius: 99px; background: var(--raised); color: #bdbdc0;
-  font-size: 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
-}
-.level-chip .num { color: #fff; }
 .topbar-spacer { flex: 1; }
-#hint { color: var(--muted); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
+#hint { color: var(--muted); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 100 auto; }
 #viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 #gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
 #gl.pointing { cursor: pointer; }
@@ -222,7 +213,16 @@ dl.gloss dd { margin: 2px 0 0; color: #cfd0d3; font-size: 12.5px; line-height: 1
 #sectionCard .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 #sectionCard h3 { font-size: 13px; font-weight: 600; }
 #sectionCard .seg { margin-top: 8px; }
-#sectionCard .slider-row { padding-left: 0; margin-top: 8px; }
+#sectionCard .slider-row { padding-left: 0; margin-top: 8px; grid-template-columns: auto minmax(0,1fr) 44px; }
+
+/* the way in: no box, it sits on the backdrop beside the body */
+#startCard { padding: 6px 10px; }
+#startCard h2 { font-size: 30px; line-height: 35px; font-weight: 600; letter-spacing: -0.02em; max-width: 9em; }
+#startCard p { color: #d8d9dc; font-size: 15px; line-height: 22px; margin: 10px 0 14px; }
+.starts { display: flex; flex-wrap: wrap; gap: 8px; }
+.starts + .starts { margin-top: 18px; }
+.starts .btn { height: 38px; padding: 0 16px; background: rgba(23,23,25,.7); }
+.starts .btn.primary { background: #fff; }
 
 /* segmented (selection = 1px accent line under the label) */
 .seg { display: inline-flex; gap: 14px; align-items: flex-end; height: 26px; }
@@ -254,13 +254,16 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rg
 }
 .hud-head .finding { flex: 1 1 260px; color: #d8d9dc; font-size: 12.5px; line-height: 17px; min-width: 0; }
 .hud-head .finding b { color: #fff; font-weight: 600; }
-#hudToggle { color: var(--muted); font-size: 12.5px; }
+#hudToggle { color: var(--muted); font-size: 13px; }
 #hudToggle:hover { color: #fff; }
 .hud-body {
   display: grid; grid-template-columns: minmax(200px, 1fr) minmax(210px, 1fr) minmax(230px, 1.1fr);
-  gap: 0; height: 214px; min-height: 0;
+  gap: 0; height: min(250px, 34vh); min-height: 0;
 }
-#hud.collapsed .hud-body { display: none; }
+#hud.collapsed { left: 50%; right: auto; width: max-content; transform: translateX(-50%); border-radius: var(--radius-control); max-width: calc(100% - 16px); }
+#hud.collapsed .hud-body, #hud.collapsed .hud-head > :not(#hudToggle) { display: none; }
+#hud.collapsed .hud-head { border: 0; padding: 0; min-height: 0; }
+#hud.collapsed #hudToggle { color: #fff; font-size: 14px; height: 42px; padding: 0 20px; }
 .hud-col { padding: 10px 14px 12px; min-width: 0; border-right: 1px solid var(--rule); overflow-y: auto; overscroll-behavior: contain; }
 .eq { font-family: var(--mono); font-size: 12px; line-height: 18px; color: #cfd0d3; margin-top: 8px; }
 .eq b { color: #fff; font-weight: 500; }
@@ -301,10 +304,12 @@ input[type=range]:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px rg
 .small-note { color: var(--muted); font-size: 11.5px; line-height: 15px; }
 
 /* ── drawer ── */
-#drawer { background: var(--surface); border-left: 1px solid var(--border); overflow: auto; overscroll-behavior: contain; display: flex; flex-direction: column; }
+#drawer { background: var(--surface); border-left: 1px solid var(--border); position: relative; min-width: 0; }
+#drawerBody { height: 100%; overflow: auto; overscroll-behavior: contain; }
 .d-head { padding: 16px 18px 0; }
+.d-kind { padding-right: 36px; }
 .d-kind { display: flex; gap: 8px; align-items: center; color: var(--muted); font-size: 12px; }
-.d-kind .chip { height: 20px; padding: 0 8px; border-radius: 99px; background: var(--raised); color: #d6d7da; display: inline-flex; align-items: center; gap: 6px; }
+.d-kind .chip { flex: none; height: 20px; padding: 0 8px; border-radius: 99px; background: var(--raised); color: #d6d7da; display: inline-flex; align-items: center; gap: 6px; }
 .d-kind .chip i { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .d-title { font-size: 22px; font-weight: 600; line-height: 28px; margin-top: 8px; letter-spacing: -0.01em; }
 .d-latin { color: var(--muted); font-style: italic; font-size: 12.5px; margin-top: 2px; }
@@ -347,43 +352,39 @@ table.ma .role { color: var(--muted); font-size: 12px; }
 #termTip b { color: #fff; }
 .slice-list button .dot { width: 8px; height: 8px; }
 
-#loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; z-index: 30; background: var(--viewport); }
+#loading { position: absolute; inset: 0; display: grid; place-items: center; align-content: center; gap: 14px; color: var(--muted); font-size: 14px; z-index: 30; background: var(--viewport); }
+#loading b { color: #fff; font-size: 20px; font-weight: 600; }
+#loading progress { width: min(280px, 70vw); height: 4px; border: 0; border-radius: 4px; overflow: hidden; background: var(--control); -webkit-appearance: none; appearance: none; }
+#loading progress::-webkit-progress-bar { background: var(--control); }
+#loading progress::-webkit-progress-value { background: #fff; transition: width .2s; }
+#loading progress::-moz-progress-bar { background: #fff; }
 #loading.err { color: var(--negative); padding: 24px; text-align: center; }
 
-/* mobile toggles live in the rail on phones */
-.m-only { display: none; }
-
 @media (max-width: 1180px) {
-  #app { grid-template-columns: 55px 248px minmax(0,1fr) 0; }
-  #app.panel-closed { grid-template-columns: 55px 0 minmax(0,1fr) 0; }
+  #app { --drawer: 0px !important; }
   #drawer { position: fixed; right: 0; top: 0; bottom: 0; width: min(380px, 92vw); z-index: 40; box-shadow: var(--shadow); transform: translateX(105%); transition: transform .2s; }
   #app.drawer-open #drawer { transform: none; }
-  .t-only { display: grid !important; }
   .hud-body { grid-template-columns: minmax(190px,1fr) minmax(200px,1fr) minmax(210px,1fr); }
+  #hint { display: none; }
 }
-@media (min-width: 1181px) { .t-only { display: none !important; } }
 @media (max-width: 760px) {
   #app, #app.panel-closed { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto; }
   #rail {
     grid-row: 2; flex-direction: row; justify-content: space-around; padding: 4px max(8px, env(safe-area-inset-left,0px)) calc(4px + env(safe-area-inset-bottom,0px)) max(8px, env(safe-area-inset-right,0px));
     border-right: 0; border-top: 1px solid var(--border); gap: 0;
   }
-  .brand, .rail-sep, .rail-spacer, .rail-btn .tip { display: none; }
-  .rail-btn { width: auto; min-width: 52px; height: 48px; grid-template-rows: 20px 14px; gap: 2px; }
-  .rail-label { display: block; font-size: 10.5px; line-height: 14px; }
+  .brand, .rail-spacer { display: none; }
+  .rail-btn { width: auto; min-width: 52px; height: 50px; gap: 3px; }
+  .rail-label { font-size: 11.5px; }
   .rail-btn[aria-pressed="true"]::after { right: 12px; left: 12px; top: auto; bottom: 2px; width: auto; height: 1px; }
-  .m-only { display: grid; }
-  .t-only { display: none !important; }
   .small-note, .dof .norm, .legend, .class-note, .answer-sub { font-size: 12.5px; line-height: 18px; }
   .hud-body { height: auto; max-height: 52vh; overflow-y: auto; }
   .hud-col { overflow: visible; }
   #panel { position: fixed; left: 0; right: 0; bottom: calc(57px + env(safe-area-inset-bottom,0px)); top: 30%; z-index: 40; border-right: 0; border-top: 1px solid var(--border); border-radius: 12px 12px 0 0; box-shadow: var(--shadow); }
-  #app.panel-closed #panel { visibility: hidden; }
   #stage { grid-row: 1; }
   #drawer { width: 100vw; top: 30%; bottom: calc(57px + env(safe-area-inset-bottom,0px)); border-left: 0; border-radius: 12px 12px 0 0; transform: translateY(110%); }
   #app.drawer-open #drawer { transform: none; }
   #topbar { height: 48px; gap: 10px; padding: 0 12px; }
-  #hint, .level-chip .lv-name { display: none; }
   .crumbs { font-size: 15px; } .crumbs h1 { font-size: 15px; }
   .crumbs .mid, .crumbs .mid + .sep { display: none; }
   #hud { left: 8px; right: 8px; bottom: 8px; max-height: 62%; }
@@ -393,6 +394,13 @@ table.ma .role { color: var(--muted); font-size: 12px; }
   .hud-head { gap: 8px 12px; }
   .hud-head .finding { flex-basis: 100%; order: 9; }
   #overlayStack { width: calc(100% - 24px); left: 12px; top: 10px; }
+  #lessonCard:not([hidden]) ~ #sectionCard :is(.row, p) { display: none; }
+  #lessonCard:not([hidden]) ~ #sectionCard .seg { margin-top: 0; }
+  #startCard { padding: 4px; }
+  #startCard h2 { font-size: 23px; line-height: 28px; max-width: none; }
+  #startCard p { margin: 4px 0 10px; }
+  .starts { flex-wrap: nowrap; overflow-x: auto; margin-right: -12px; scrollbar-width: none; }
+  .starts + .starts { margin-top: 10px; }
   .fact { grid-template-columns: 92px minmax(0,1fr); }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -401,7 +409,7 @@ table.ma .role { color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
-<div id="app">
+<div id="app" class="panel-closed">
   <nav id="rail" aria-label="Tools">
     <div class="brand" title="Kinesis Anatomy Lab">
       <svg width="30" height="30" viewBox="0 0 30 30" aria-hidden="true">
@@ -411,40 +419,36 @@ table.ma .role { color: var(--muted); font-size: 12px; }
         <circle cx="24.5" cy="13.4" r="2.6" fill="#13121a" stroke="#fff" stroke-width="1.6"/>
       </svg>
     </div>
-    <button class="rail-btn" data-tool="layers" aria-pressed="true" aria-label="Layers">
+    <button class="rail-btn" data-tool="layers" aria-pressed="false" aria-label="Layers">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 12.5 9 5 9-5"/><path d="m3 17 9 5 9-5"/></svg>
-      <span class="rail-label">Layers</span><span class="tip">Layers &amp; overlays</span>
+      <span class="rail-label">Layers</span>
     </button>
-    <button class="rail-btn" data-tool="atlas" aria-pressed="false" aria-label="Atlas search">
+    <button class="rail-btn" data-tool="atlas" aria-pressed="false" aria-label="Search">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m20 20-4.8-4.8"/></svg>
-      <span class="rail-label">Atlas</span><span class="tip">Find a structure or region</span>
+      <span class="rail-label">Search</span>
     </button>
     <button class="rail-btn" data-tool="lessons" aria-pressed="false" aria-label="Lessons">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 6.5c3-1.4 6-1.4 9 .5 3-1.9 6-1.9 9-.5V19c-3-1.4-6-1.4-9 .5-3-1.9-6-1.9-9-.5V6.5Z"/><path d="M12 7v12.5"/></svg>
-      <span class="rail-label">Lessons</span><span class="tip">Guided lessons</span>
+      <span class="rail-label">Lessons</span>
     </button>
     <button class="rail-btn" data-tool="glossary" aria-pressed="false" aria-label="Glossary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19 9 5l5 14"/><path d="M5.8 14h6.4"/><path d="M15.5 19v-5.5a2.75 2.75 0 0 1 5.5 0V19"/><path d="M15.5 16.2h5.5"/></svg>
-      <span class="rail-label">Terms</span><span class="tip">Glossary of terms</span>
+      <span class="rail-label">Terms</span>
     </button>
-    <button class="rail-btn m-only" data-tool="info" aria-pressed="false" aria-label="Structure details">
+    <button class="rail-btn" data-tool="info" aria-pressed="false" aria-label="Structure details">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>
       <span class="rail-label">Details</span>
     </button>
-    <button class="rail-btn t-only" data-tool="info2" aria-pressed="false" aria-label="Structure details" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><path d="M12 7.5v.01"/></svg>
-      <span class="rail-label">Details</span><span class="tip">Structure details</span>
-    </button>
     <div class="rail-spacer"></div>
-    <div class="rail-sep"></div>
     <button class="rail-btn" data-act="home" aria-label="Reset view">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5"/><path d="M20 9V4h-5"/><path d="M4 15v5h5"/><path d="M20 15v5h-5"/><circle cx="12" cy="12" r="2.5"/></svg>
-      <span class="rail-label">Reset</span><span class="tip">Whole body, anatomical position (Esc)</span>
+      <span class="rail-label">Reset</span>
     </button>
   </nav>
 
   <aside id="panel" aria-label="Tool panel">
     <div class="panel-head">
+      <button class="close" id="panelClose" aria-label="Close panel">×</button>
       <div class="product">Kinesis Anatomy Lab</div>
       <div class="scope">Specimen: adult · <span id="scopeH" class="num">178 cm</span> · <span id="scopeM" class="num">70 kg</span></div>
     </div>
@@ -452,33 +456,33 @@ table.ma .role { color: var(--muted); font-size: 12px; }
     <div id="tool-atlas" hidden></div>
     <div id="tool-lessons" hidden></div>
     <div id="tool-glossary" hidden></div>
-    <div class="credit">Bones and skin: <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/desc.html" target="_blank" rel="noopener">BodyParts3D</a>, © The Database Center for Life Science, licensed under CC Attribution 4.0 International (fitted to this model). Muscles, nerves and vessels are modelled.</div>
+    <div class="credit">Skin, muscles, bones, vessels, heart and brain: <a href="https://dbarchive.biosciencedbc.jp/en/bodyparts3d/desc.html" target="_blank" rel="noopener">BodyParts3D</a>, © The Database Center for Life Science, licensed under CC Attribution 4.0 International (fitted to this model). The nerves of the limbs and trunk are drawn by hand from textbook courses.</div>
   </aside>
 
   <main id="stage">
     <header id="topbar">
-      <button id="backBtn" disabled>Back</button>
-      <nav class="crumbs" id="crumbs" aria-label="Drill-down path"></nav>
-      <span class="level-chip" id="levelChip"></span>
+      <button id="backBtn" hidden>Back</button>
+      <nav class="crumbs" id="crumbs" aria-label="Where you are" aria-live="polite"></nav>
       <div class="topbar-spacer"></div>
       <div id="hint"></div>
     </header>
     <div id="viewport">
-      <canvas id="gl" aria-label="3D anatomy viewport. Drag to orbit, scroll to zoom, click to drill down."></canvas>
+      <canvas id="gl" tabindex="0" role="application" aria-label="3D body. Arrow keys turn it, plus and minus zoom. Pick parts from Search or the buttons."></canvas>
       <div id="labels"></div>
       <div id="overlayStack">
+        <section id="startCard" aria-label="Start" hidden></section>
         <section id="lessonCard" class="card" hidden aria-live="polite"></section>
         <section id="sectionCard" class="card" hidden></section>
       </div>
       <div id="tooltip" hidden></div>
-      <section id="hud" aria-label="Joint lab">
+      <section id="hud" class="collapsed" aria-label="Joint lab">
         <header class="hud-head">
           <h2>Joint lab</h2>
           <select id="jointSel" class="selectbox" aria-label="Joint"></select>
           <div class="seg" id="sideSeg" role="group" aria-label="Side"></div>
           <div class="seg" id="chainSeg" role="group" aria-label="Situation"></div>
           <div class="finding" id="finding"></div>
-          <button id="hudToggle" aria-expanded="true">Collapse</button>
+          <button id="hudToggle" aria-expanded="false"></button>
         </header>
         <div class="hud-body">
           <div class="hud-col" id="poseCol"></div>
@@ -486,11 +490,11 @@ table.ma .role { color: var(--muted); font-size: 12px; }
           <div class="hud-col" id="torqueCol"></div>
         </div>
       </section>
-      <div id="loading">Building the body: 206-bone plan, muscles, nerves and vessels…</div>
+      <div id="loading" role="status"><b>Kinesis Anatomy Lab</b><progress max="1" value="0" aria-label="Loading"></progress><span>Loading the body</span></div>
     </div>
   </main>
 
-  <aside id="drawer" aria-label="Structure details"></aside>
+  <aside id="drawer" aria-label="Structure details"><button class="close" id="drawerClose" aria-label="Close details">×</button><div id="drawerBody"></div></aside>
 </div>
 <div id="termTip" hidden></div>
 
@@ -499,6 +503,9 @@ table.ma .role { color: var(--muted); font-size: 12px; }
   "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
   "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
 } }
+</script>
+<script>
+function progress(share, text) { const l = document.getElementById('loading'); l.querySelector('progress').value = share; if (text) l.querySelector('span').textContent = text; }
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
 <script type="module">
