@@ -1,15 +1,16 @@
 // Drive the app in headless Chrome: real clicks through the raycaster, lessons, numbers, console errors.
-import { Browser, sleep } from 'file:///C:/Users/adity/.claude/skills/art-director/taste/scripts/lib/cdp.mjs';
+import { Browser, sleep } from './tools/cdp.mjs';
 import { mkdirSync } from 'node:fs';
 const size = process.argv[2] || '1440x900', [w, h] = size.split('x').map(Number);
 const out = new URL(`./shots/${size}/`, import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');
 mkdirSync(out, { recursive: true });
 const url = new URL('./kinesis-anatomy-lab.html', import.meta.url).href;
-const b = await Browser.launch({ width: w, height: h });
+const b = await Browser.launch({ width: w, height: h, extraArgs: ['--force_high_performance_gpu'] });
 const p = await b.newPage({ width: w, height: h });
 const logs = [];
 b.on(p.sessionId, 'Runtime.consoleAPICalled', e => { if (e.type === 'error' || e.type === 'warning') logs.push(e.type + ': ' + e.args.map(a => a.value ?? a.description).join(' ').slice(0, 300)); });
-await p.goto(url, { settleMs: 9000 });
+await p.goto(url, { settleMs: 500 });
+for (let i = 0; i < 120 && !(await p.eval(`!!window.__kinesis && document.getElementById('loading').hidden`)); i++) await sleep(500);   // up to a minute on a busy machine
 const ok = await p.eval('!!window.__kinesis');
 console.log('booted:', ok, '| loading text:', await p.eval(`document.getElementById('loading').hidden ? 'hidden' : document.getElementById('loading').textContent`));
 const shot = async n => { await sleep(1500); await p.screenshot({ path: out + n + '.jpg', quality: 80 }); };
