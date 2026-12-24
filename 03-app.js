@@ -462,7 +462,7 @@ function targetFor(st, mesh) {
   if (L === 0) return { o: base, pick: solid };
   if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05), pick: inReg && solid };
   if (L === 2) {
-    if (st.id === NAV.sel) return { o: st.kind === 'skin' ? Math.max(0.55, base) : 1, pick: true, sel: true };
+    if (st.id === NAV.sel) return { o: st.kind === 'skin' ? Math.max(0.85, base) : 1, pick: true, sel: true };
     if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(5 / NAV.adj.size, 0.06, 0.2), wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
     return { o: inReg ? Math.min(base, 0.04) : 0, pick: false };
   }
@@ -487,10 +487,13 @@ function applyVisibility() {
 }
 function frameBox(box, dir, fov = 30, dur = 1.15, pad = 1.12) {
   if (box.isEmpty()) return;
-  const sph = box.getBoundingSphere(new THREE.Sphere());
-  const d = (dir ? V(...dir) : camera.position.clone().sub(controls.target)).normalize();
-  const dist = (sph.radius * pad) / (Math.tan(fov * DEG / 2) * viewFrac());
-  tweenCamera(sph.center.clone().addScaledVector(d, dist), sph.center, fov, dur);
+  const d = (dir ? V(...dir) : camera.position.clone().sub(controls.target)).normalize(), c = box.getCenter(V()), half = box.getSize(V()).multiplyScalar(pad / 2);
+  const right = V(0, 1, 0).cross(d).normalize(), up = d.clone().cross(right), free = viewFree(), tan = Math.tan(fov * DEG / 2); let dist = 0;
+  for (let i = 0; i < 8; i++) {   // far enough for every corner, across and upwards: a tall body fills a tall screen
+    const p = half.clone().multiply(V(i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1));
+    dist = Math.max(dist, p.dot(d) + Math.max(Math.abs(p.dot(right)) / free.w, Math.abs(p.dot(up)) / free.h) / tan);
+  }
+  tweenCamera(c.clone().addScaledVector(d, dist), c, fov, dur);
 }
 // The camera flies on an arc about what it looks at, so it never passes through the body.
 const FLIGHT = { t: 1 };
@@ -675,6 +678,7 @@ function back() {
 }
 
 // ─── 3.5 Raycast pipeline ─────────────────────────────────────────────────
+const TOUCH = matchMedia('(pointer: coarse)').matches, PRESS = TOUCH ? 'Tap' : 'Click';
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function aim(x, y) {   // the picking ray through a point of the page
   const r = canvas.getBoundingClientRect();
@@ -684,18 +688,24 @@ function aim(x, y) {   // the picking ray through a point of the page
 function pickAt(x, y) {
   aim(x, y);
   const hits = raycaster.intersectObjects(PICKABLES, false);
-  let veil = null;   // a translucent skin is a veil: clicks pass through it to what lies beneath
+  let beside = null, veil = null;   // a faded part of another region leads there; clicks pass through a translucent skin, which only tells the region of the whole body
   for (const h of hits) {
     const m = h.object, ud = m.material.userData;
-    if (!m.visible || !m.material.visible || !ud.pick) continue;
+    if (!m.visible || !m.material.visible || (!ud.pick && NAV.level !== 1)) continue;
     if (NAV.level === 3 && clipPlane.distanceToPoint(h.point) < 0) continue;
     const st = STRUCT.get(m.userData.sid); if (!st) continue;
     const region = m.userData.regionFn ? m.userData.regionFn(h.point) : (m.userData.region || st.region);
-    const hit = { mesh: m, st, point: h.point, region };
-    if (st.kind === 'skin' && m.material.opacity < 0.6) { veil = veil || hit; continue; }
+    const hit = { mesh: m, st, point: h.point, region, beside: !ud.pick };
+    if (hit.beside) { if (st.kind !== 'skin') beside = beside || hit; continue; }
+    if (st.kind === 'skin' && m.material.opacity < 0.6) { if (NAV.level === 0 || st.id === NAV.sel) veil = veil || hit; continue; }
     return hit;
   }
-  return veil;
+  return beside || veil;
+}
+function touchAt(x, y) {   // a fingertip covers more than a point: when it just misses, what lies closest round it is meant
+  let hit = pickAt(x, y);
+  for (let a = 0; a < 6 && !hit; a++) hit = pickAt(x + 12 * Math.cos(a * Math.PI / 3), y + 12 * Math.sin(a * Math.PI / 3));
+  return hit;
 }
 const tooltip = $('#tooltip');
 let hoverEvt = null, downEvt = null;
@@ -706,7 +716,7 @@ function setHover(hit, ev) {
   canvas.classList.add('pointing');
   const r = viewportEl.getBoundingClientRect();
   let html;
-  if (NAV.level === 0 && REGIONS[hit.region]) {
+  if ((NAV.level === 0 || hit.beside) && REGIONS[hit.region]) {
     NAV.hoverRegion = hit.region;
     for (const st of STRUCT.values()) for (const m of st.meshes) if (regionMatch(m, st, hit.region)) m.material.userData.rhover = true;
     html = `<b>${esc(REGIONS[hit.region].name)}</b><div class="k">Under the cursor: ${esc(structName(hit.st))}</div><div class="go">Click to zoom into this region</div>`;
@@ -721,19 +731,20 @@ function setHover(hit, ev) {
   tooltip.style.top = Math.min(y, r.height - tooltip.offsetHeight - 8) + 'px';
 }
 function onClick(ev) {
-  const hit = pickAt(ev.clientX, ev.clientY);
+  const touch = ev.pointerType === 'touch', hit = (touch ? touchAt : pickAt)(ev.clientX, ev.clientY);
   if (!hit) return;
   setHover(null);
   if (LESSON.on) LESSON.free = true;
   if (NAV.level === 0) { if (REGIONS[hit.region]) focusRegion(hit.region); else select(hit.st.id); }
+  else if (hit.beside) { if (REGIONS[hit.region]) focusRegion(hit.region); }
   else if (NAV.level === 1) select(hit.st.id);
-  else if (NAV.level === 2) { if (hit.st.id === NAV.sel) startSection(); else select(hit.st.id); }
+  else if (NAV.level === 2) { if (hit.st.id !== NAV.sel) select(hit.st.id); else if (touch) setDrawer(true, true); else startSection(); }
   else select(hit.st.id, { keepSection: true });
 }
-canvas.addEventListener('pointerdown', e => { downEvt = e.button !== 0 ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
+canvas.addEventListener('pointerdown', e => { downEvt = e.button !== 0 || !e.isPrimary ? null : { x: e.clientX, y: e.clientY, t: performance.now() }; });
 canvas.addEventListener('pointerup', e => {
   if (!downEvt) return;
-  if (Math.hypot(e.clientX - downEvt.x, e.clientY - downEvt.y) < 6 && performance.now() - downEvt.t < 600) onClick(e);
+  if (Math.hypot(e.clientX - downEvt.x, e.clientY - downEvt.y) < (e.pointerType === 'touch' ? 14 : 6) && performance.now() - downEvt.t < 600) onClick(e);
   downEvt = null;
 });
 canvas.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') hoverEvt = e; });
@@ -831,10 +842,11 @@ function targetInsets() {   // cards cover the left on wide screens, the top on 
     R: isWide() && app.classList.contains('drawer-open') ? $('#drawer').offsetWidth : 0, B: hudInset() };
 }
 function frameH(h, T, B) { return h + Math.abs(B - T); }   // projection height that centres the band between T and B (or width, between L and R)
-function viewFrac() {   // the free area's limiting extent, as a share of the projection's height
-  const { w, h } = vpSize(), { L, T, R, B } = targetInsets();
-  return Math.max(0.12, Math.min(h - T - B, (w - L - R) * 0.92) / frameH(h, T, B));
+function viewFree() {   // width and height of the free area, as shares of the projection's height
+  const { w, h } = vpSize(), { L, T, R, B } = targetInsets(), H = frameH(h, T, B);
+  return { w: Math.max(0.12, (w - L - R) * 0.92 / H), h: Math.max(0.12, (h - T - B) / H) };
 }
+function viewFrac() { const f = viewFree(); return Math.min(f.w, f.h); }
 function applyProjection() {
   const { w, h } = vpSize(), { L, T, R, B } = INSET, Wv = frameH(w, L, R), Hv = frameH(h, T, B);
   camera.aspect = Wv / Hv; camera.setViewOffset(Wv, Hv, Math.max(R - L, 0), Math.max(B - T, 0), w, h); camera.updateProjectionMatrix();
@@ -936,9 +948,9 @@ function renderLayers() {
   </details>
   <details class="sec"><summary>How to explore</summary>
     <ol class="steps">
-      <li><b>Click a region</b> to zoom in. Other regions fade.</li>
-      <li><b>Click a structure</b> to isolate it. Neighbours fade to ghosts.</li>
-      <li><b>Click it again</b> to cut a cross-section and see inside.</li>
+      <li><b>${PRESS} a region</b> to zoom in. Other regions fade.</li>
+      <li><b>${PRESS} a structure</b> to isolate it. Neighbours fade to ghosts.</li>
+      <li><b>${PRESS} it again</b> ${TOUCH ? 'to read about it' : 'to cut a cross-section and see inside'}.</li>
       <li>Open the <b>Joint lab</b> to move a joint and read the forces.</li>
     </ol>
     <p class="small-note" style="margin-top:10px">Drag to turn · scroll or pinch to zoom · right-drag to move · Esc goes back. On the keyboard: Tab to the model, then arrow keys, + and −; / searches. Educational model built from textbook values; not for clinical decisions.</p>
@@ -1015,7 +1027,7 @@ $('#backBtn').addEventListener('click', back);
 
 // start card: the way in, also without a mouse
 const START_NAMES = { head: 'Head & neck', thorax: 'Chest', core: 'Abdomen & back', ulR: 'Right arm', ulL: 'Left arm', llR: 'Right leg', llL: 'Left leg' };
-$('#startCard').innerHTML = `<h2>Look inside the human body</h2><p>Click any part of the model, or begin with a region.</p>
+$('#startCard').innerHTML = `<h2>Look inside the human body</h2><p>${PRESS} any part of the model, or begin with a region.</p>
   <div class="starts contents">${Object.entries(START_NAMES).map(([k, t]) => `<button data-start="${k}">${t}</button>`).join('')}</div>
   <div class="starts"><button class="btn primary" id="goLessons">Take a lesson</button><button class="btn" id="goSearch">Search</button></div>`;
 $('#startCard').querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => focusRegion(b.dataset.start)));
@@ -1213,7 +1225,7 @@ function microTab(st) {
   let html = '';
   if (NAV.level === 3 && NAV.sliceList.length) {
     html += `<div><div class="plain-label">In this slice (${NAV.sliceList.length})</div><div class="list slice-list">${NAV.sliceList.map(o => `<button data-sid="${o.id}"><span class="dot" style="background:${LAYER_HEX[o.layer]}"></span><span class="nm">${esc(structName(o))}</span><span class="meta">${kindOf(o)}</span></button>`).join('')}</div></div>`;
-  } else if (NAV.level === 2) html += `<div class="note"><h4>See inside</h4>Click the structure again, or press <b>Cut cross-section</b>, to slice it open. The cut faces show the micro-anatomy below.</div>`;
+  } else if (NAV.level === 2) html += `<div class="note"><h4>See inside</h4>${TOUCH ? 'Press' : 'Click the structure again, or press'} <b>Cut cross-section</b> to slice it open. The cut faces show the micro-anatomy below.</div>`;
   if (st.kind === 'muscle') {
     const sw = st.sweeps.slice().sort((a, b) => (b.slip?.share || 0) - (a.slip?.share || 0))[0];
     const fl = sw ? forceLength(sw) : { SL: 2.7, f: 1 };
@@ -1232,7 +1244,7 @@ function renderDrawer() {
       const list = [...STRUCT.values()].filter(o => o.region === NAV.region).sort((a, b) => LAYER_ORDER[a.layer] - LAYER_ORDER[b.layer] || structName(a).localeCompare(structName(b)));
       const groups = {}; list.forEach(o => (groups[o.layer] = groups[o.layer] || []).push(o));
       el.innerHTML = `<div class="d-head"><div class="d-kind"><span class="chip">Region</span><span>${list.length} structures</span></div><h2 class="d-title">${esc(REGIONS[NAV.region].name)}</h2></div>
-        <div class="d-body">${working}<p class="plain">Click a structure in the viewport, or pick it from the list. Everything outside this region is faded.</p>
+        <div class="d-body">${working}<p class="plain">${PRESS} a structure in the viewport, or pick it from the list. Everything outside this region is faded.</p>
         ${Object.entries(groups).map(([k, arr]) => `<div><div class="plain-label">${LAYERS.find(l => l.key === k).name} · ${arr.length}</div><div class="list">${arr.map(o => `<button data-sid="${o.id}"><span class="dot" style="background:${LAYER_HEX[o.layer]}"></span><span class="nm">${esc(structName(o))}</span><span class="meta"></span></button>`).join('')}</div></div>`).join('')}</div>`;
     } else {
       const counts = {}; for (const o of STRUCT.values()) counts[o.layer] = (counts[o.layer] || 0) + 1;
@@ -1522,6 +1534,20 @@ const API = {
 
 function renderAll() { $('#startCard').hidden = NAV.level > 0 || LESSON.on; renderTopbar(); renderDrawer(); renderSectionCard(); MECH_DIRTY = true; }
 
+// Every step into the body, and on phones an open sheet, is a step in the browser's history: the back gesture undoes it instead of leaving the page.
+const sheetOpen = () => isPhone() && (!app.classList.contains('panel-closed') || app.classList.contains('drawer-open'));
+const depth = () => (LESSON.on ? 1 : NAV.level) + sheetOpen();
+const TRAIL = { at: history.state?.depth ?? 0, leaving: false };
+function syncHistory() {
+  const to = depth(); if (TRAIL.leaving || to === TRAIL.at || !$('#loading').hidden) return;
+  if (to < TRAIL.at) { TRAIL.leaving = true; history.go(to - TRAIL.at); }
+  else while (TRAIL.at < to) history.pushState({ depth: ++TRAIL.at }, '');
+}
+window.addEventListener('popstate', e => {
+  TRAIL.at = e.state?.depth ?? 0; if (TRAIL.leaving) { TRAIL.leaving = false; return; }
+  while (depth() > TRAIL.at) { if (sheetOpen()) { app.classList.add('panel-closed'); setDrawer(false); } else if (LESSON.on) endLesson(); else back(); }
+});
+
 // ─── 3.9 Boot + render loop ───────────────────────────────────────────────
 let lastT = performance.now(), lastSlow = 0, drawerTimer = 0;
 function frame(now) {
@@ -1534,7 +1560,7 @@ function frame(now) {
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
   if (hoverEvt) { setHover(pickAt(hoverEvt.clientX, hoverEvt.clientY), hoverEvt); hoverEvt = null; }
-  easeInsets(dt); glide(dt);
+  easeInsets(dt); glide(dt); syncHistory();
   controls.update(); camera.updateMatrixWorld();
   const fading = animateMaterials(dt), moved = aoPass.cameraMoved(); poseSkin();
   if (moved) aoPass.dirty = true;
@@ -1545,7 +1571,7 @@ for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'click', 'inp
 document.addEventListener('visibilitychange', wake);
 function draw() {
   keyLight.target.position.copy(controls.target);
-  const sel = NAV.level >= 2 && STRUCT.get(NAV.sel); LBL.sel.visible = !!sel;
+  const sel = NAV.level >= 2 && STRUCT.get(NAV.sel); LBL.sel.visible = !!sel && !isPhone();   // a phone shows the name at the top
   if (sel) { const b = structBox(sel), name = structName(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); if (LBL.sel.element.textContent !== name) LBL.sel.element.textContent = name; }
   for (const o of scene.children) if (o !== body && o !== tissueRoot) o.updateMatrixWorld();   // those two move only with the joints: applyPose() and the muscles see to it
   overlays.updateMatrixWorld();
@@ -1582,7 +1608,12 @@ function renderScene(w, h) {
   if (whole) { renderer.state.buffers.stencil.setLocked(false); renderer.state.buffers.stencil.setTest(false); scene.background = OUTLINE.bg; floor.visible = OUTLINE.floor; }
   if (shell) {   // the skin alone: nothing below it is even looked at, but for eyes that belong to it
     const bg = scene.background; scene.background = null; tissueRoot.visible = false; body.visible = SHELL.eyes[0].layers.isEnabled(1);
-    renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera);
+    renderer.clearDepth(); camera.layers.set(1);
+    if (!covered) {   // see-through skin: its depth first, so that only the nearest layer is painted, whatever order its pieces come in
+      const { color, depth } = renderer.state.buffers;
+      color.setMask(false); depth.setMask(true); color.setLocked(true); depth.setLocked(true); renderer.render(scene, camera); color.setLocked(false); depth.setLocked(false);
+    }
+    renderer.render(scene, camera);
     scene.background = bg; tissueRoot.visible = body.visible = true;
   }
   camera.layers.set(0); renderer.render(overlays, camera);
@@ -1646,11 +1677,10 @@ async function boot() {
   SHELL.eyes = ['R', 'L'].flatMap(k => STRUCT.get('eyeball.' + k).meshes);
   scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });   // lights must reach every pass
   renderLayers(); renderAtlas(); renderLessons(); renderGlossary(); renderHUD(); setHudCollapsed(true);
-  applyVisibility(); resize();
+  applyVisibility(); renderAll(); resize();   // the start card takes its room before the body is framed
   const b = bodyBox(); const sph = b.getBoundingSphere(new THREE.Sphere());
   controls.target.copy(sph.center); camera.position.copy(sph.center).add(V(0.27, 0.1, 1).normalize().multiplyScalar(4.2));
   frameBox(b, [0.27, 0.1, 1], 30, 0.01);
-  renderAll();
   await stage(0.97, 'Lighting the scene');
   await SHADERS_READY;
   compileTissue(THREE.FrontSide, true); compileTissue(THREE.DoubleSide, false);   // for the first click and the first cut
