@@ -28,44 +28,40 @@ const _va = V();
 function qAx(a, deg) { return new THREE.Quaternion().setFromAxisAngle(_va.set(a[0], a[1], a[2]).normalize(), deg * DEG); }
 function setPivot(pv, list) {
   pv.quaternion.copy(pv.userData.base); pv.userData.dofQ = [];
-  for (const it of list) { const q = qAx(it.axis, it.deg); pv.userData.dofQ.push({ k: it.k, axis: it.axis, q }); pv.quaternion.multiply(q); }
+  for (const it of list) { const q = it.q || qAx(it.axis, it.deg); pv.userData.dofQ.push({ k: it.k, axis: it.axis, q }); pv.quaternion.multiply(q); }
 }
 let POSE_DIRTY = true, MECH_DIRTY = true;
 function applyPose() {
+  const own = pv => pv.userData.axis.toArray();   // the measured line a hinge turns about
   for (const sd of SIDES) {
     const s = sd.s, F = FR[sd.k], P = POSE[sd.k];
     const A = P.shoulder.abd, Fx = P.shoulder.flex;
     const scapUp = (Math.max(0, A - 30) + Math.max(0, Fx - 60)) / 3;     // scapulohumeral rhythm 2:1 above 30°/60°
-    setPivot(F.scap, [{ k: 'scap', axis: [0, 0, s], deg: scapUp }]);
-    setPivot(F.hum, [
-      { k: 'abd', axis: [0, 0, s], deg: A - Math.max(0, A - 30) / 3 },
-      { k: 'flex', axis: [-1, 0, 0], deg: Fx - Math.max(0, Fx - 60) / 3 },
+    const girdle = new THREE.Quaternion();
+    for (const pv of [F.clav, F.scap]) { const q = qAx(pv.userData.axis.clone().normalize().toArray(), scapUp * pv.userData.axis.length()); setPivot(pv, [{ k: 'girdle', q }]); girdle.multiply(q); }
+    setPivot(F.hum, [   // the arm's angles count from the trunk, whatever the shoulder blade does under it
+      { k: 'girdle', q: girdle.invert() },
+      { k: 'abd', axis: [0, 0, s], deg: A - LEAN },
+      { k: 'flex', axis: [-1, 0, 0], deg: Fx },
       { k: 'rot', axis: [0, -s, 0], deg: P.shoulder.rot }]);
-    setPivot(F.elb, [{ k: 'flex', axis: [-1, 0, 0], deg: P.elbow.flex }]);
-    const u = F.rad.userData.axis;
-    setPivot(F.rad, [{ k: 'sup', axis: [u.x, u.y, u.z], deg: s * (85 - P.forearm.sup) }]);
+    setPivot(F.elb, [{ k: 'flex', axis: own(F.elb), deg: P.elbow.flex }]);
+    setPivot(F.rad, [{ k: 'sup', axis: own(F.rad), deg: s * (85 - P.forearm.sup) }]);
     setPivot(F.hand, [{ k: 'dev', axis: [0, 0, s], deg: P.wrist.dev }, { k: 'flex', axis: [-1, 0, 0], deg: P.wrist.flex }]);
     const g = P.wrist.grip;
-    for (const f of F.fingers) {
-      setPivot(f.mcp, [{ k: 'g', axis: f.axis, deg: g }]);
-      setPivot(f.pip, [{ k: 'g', axis: f.axis, deg: Math.min(100, g * 1.1) }]);
-      setPivot(f.dip, [{ k: 'g', axis: f.axis, deg: g * 0.8 }]);
-    }
-    setPivot(F.thumb.mcp, [{ k: 'g', axis: F.thumb.axis, deg: g * 0.5 }]);
-    setPivot(F.thumb.ip, [{ k: 'g', axis: F.thumb.axis, deg: g * 0.7 }]);
+    for (const j of F.grip) setPivot(j.pv, [{ k: 'g', axis: j.axis, deg: Math.min(100, g * j.by) }]);
     setPivot(F.fem, [{ k: 'abd', axis: [0, 0, s], deg: P.hip.abd }, { k: 'flex', axis: [-1, 0, 0], deg: P.hip.flex }, { k: 'rot', axis: [0, -s, 0], deg: P.hip.rot }]);
-    setPivot(F.tib, [{ k: 'flex', axis: [1, 0, 0], deg: P.knee.flex }]);
-    setPivot(F.foot, [{ k: 'df', axis: [-1, 0, 0], deg: P.ankle.df }]);
-    setPivot(F.foot2, [{ k: 'inv', axis: [0, 0, -s], deg: P.ankle.inv }]);
+    setPivot(F.tib, [{ k: 'flex', axis: own(F.tib), deg: P.knee.flex }]);
+    setPivot(F.foot, [{ k: 'df', axis: own(F.foot), deg: P.ankle.df }]);
+    setPivot(F.foot2, [{ k: 'inv', axis: own(F.foot2), deg: P.ankle.inv }]);
   }
   const nk = POSE.C.neck;
   JOINTS.neck.pivots.forEach(id => setPivot(FR.C[id], [{ k: 'lat', axis: [0, 0, 1], deg: nk.lat / 8 }, { k: 'flex', axis: [1, 0, 0], deg: nk.flex / 8 }, { k: 'rot', axis: [0, -1, 0], deg: nk.rot * (id === 'C1' ? 0.5 : 0.5 / 7) }]));
   const tr = POSE.C.trunk;
   JOINTS.trunk.pivots.forEach(id => setPivot(FR.C[id], [{ k: 'lat', axis: [0, 0, 1], deg: tr.lat / 5 }, { k: 'flex', axis: [1, 0, 0], deg: tr.flex / 5 }, { k: 'rot', axis: [0, -1, 0], deg: tr.rot / 5 }]));
-  body.updateMatrixWorld(true);
+  body.updateMatrixWorld(true); SPIN_AT++;
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
-function updateSoft(force = false) { for (const sw of SWEEPS) if (sw.update(force)) aoPass.dirty = true; SKIN_MESH.dirty = true; }
+function updateSoft(force = false) { for (const x of [...SWEEPS, ...SOFTS]) if (x.update(force)) aoPass.dirty = true; SKIN_MESH.dirty = true; }
 function dofAxisWorld(pv, k) {
   const q = pv.parent.getWorldQuaternion(new THREE.Quaternion()).multiply(pv.userData.base);
   for (const d of pv.userData.dofQ) { if (d.k === k) return V(d.axis[0], d.axis[1], d.axis[2]).normalize().applyQuaternion(q); q.multiply(d.q); }
@@ -354,7 +350,8 @@ function updateOverlays() {
     const pv = R.pv, s = R.side === 'R' ? -1 : 1, rr = ROM_R[MECH.joint] || 0.09;
     const vals = POSE[R.side][MECH.joint];
     let cur = vals[dof.k];
-    const refLocal = dof.k === 'rot' ? V(0, 0, 1) : MECH.joint === 'ankle' && dof.k === 'df' ? V(0, 0, 1) : dof.k === 'sup' ? V(s, 0, 0) : (J.central ? V(0, 1, 0) : V(0, -1, 0));
+    const limb = dof.k === 'flex' && { shoulder: ['GH', 'E'], elbow: ['E', 'W'], hip: ['H', 'K'], knee: ['K', 'A'] }[MECH.joint];   // bending counts from the limb's own line at rest
+    const refLocal = limb ? POINTS[R.side][limb[1]].clone().sub(POINTS[R.side][limb[0]]) : dof.k === 'rot' ? V(0, 0, 1) : MECH.joint === 'ankle' && dof.k === 'df' ? V(0, 0, 1) : dof.k === 'sup' ? V(s, 0, 0) : (J.central ? V(0, 1, 0) : V(0, -1, 0));
     let ref0 = refLocal.clone().applyQuaternion(dofFrameQuat(pv, dof.k));
     if (dof.k === 'sup') ref0.applyAxisAngle(ax, 0);   // the reference already sits at the built supinated pose
     ref0.projectOnPlane(ax).normalize();
@@ -419,7 +416,7 @@ let SKIN_OPACITY = 0.18;
 const OPTS = { vectors: true, rom: true, planes: false, ruler: true, wire: false };
 let DRAWER_TAB = 'anat';
 const PICKABLES = [];
-const _box = new THREE.Box3(), _box2 = new THREE.Box3();
+const _box2 = new THREE.Box3();
 function meshBox(m, out = new THREE.Box3()) {
   const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
   return out.copy(g.boundingBox).applyMatrix4(m.matrixWorld);
@@ -446,7 +443,8 @@ function computeAdj(st) {
   return set;
 }
 function targetFor(st, mesh) {
-  if (!LAYER_ON[st.layer]) return { o: 0 };
+  if (!LAYER_ON[st.layer] && !st.also?.some(l => LAYER_ON[l])) return { o: 0 };   // the eyes show with more than one layer
+  if (st.info?.cover && NAV.level < 3 && st.id !== NAV.sel) return { o: 0 };
   const L = NAV.level, base = st.kind === 'skin' ? SKIN_OPACITY : 1, inReg = regionMatch(mesh, st, NAV.region);
   if (L === 0) return { o: base, pick: true };
   if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05), pick: inReg };
@@ -462,6 +460,7 @@ function targetFor(st, mesh) {
 function applyVisibility() {
   aoPass.dirty = true;
   for (const st of STRUCT.values()) {
+    if (NAV.level === 3) insideBone(st);
     for (const m of st.meshes) {
       const t = targetFor(st, m), ud = m.material.userData;
       ud.target = t.o; ud.pick = !!t.pick && t.o > 0.12; ud.sel = !!t.sel; ud.wire = !!t.wire;
@@ -570,7 +569,7 @@ function updateSectionPlane(fresh = false) {
   // keep the half away from the viewer; for near-vertical cuts keep the lower half so the slice is seen from above
   if (fresh || !S.sign) S.sign = Math.abs(n.y) > 0.5 ? (n.y > 0 ? -1 : 1) : (n.dot(camera.position.clone().sub(p)) > 0 ? -1 : 1);
   n.multiplyScalar(S.sign);
-  clipPlane.setFromNormalAndCoplanarPoint(n, p);
+  clipPlane.setFromNormalAndCoplanarPoint(n, p); CUT.value.set(n.x, n.y, n.z, clipPlane.constant);
   let rad = 0; for (const q of S.pts) rad = Math.max(rad, q.clone().sub(p).projectOnPlane(n).length());
   Object.assign(S, { normal: n, point: p, half, radius: Math.min(rad, 0.25) });
   const size = Math.max(0.12, S.radius * 4.2);
@@ -667,6 +666,7 @@ window.addEventListener('keydown', e => {
 // ─── 3.6 Material animation (fade, ghost, highlight) ─────────────────────
 function animateMaterials(dt, now) {
   const k = 1 - Math.exp(-dt * 9), pulse = 0.5 + 0.5 * Math.sin(now * 0.0042);
+  aoPass.normalMaterial.side = NAV.level === 3 ? THREE.DoubleSide : THREE.FrontSide;
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
     ud.cur += (ud.target - ud.cur) * k; if (Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;
@@ -675,7 +675,7 @@ function animateMaterials(dt, now) {
     if (mat.transparent !== tr) mat.transparent = tr;
     mat.depthWrite = o > 0.5;
     if (solid !== (mat.visible && mat.depthWrite)) aoPass.dirty = true;   // a structure entered or left the AO pre-pass
-    const side = tr && NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;
+    const side = NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;   // the inner side of a surface is only drawn where a cut shows it
     if (mat.side !== side) { mat.side = side; mat.needsUpdate = true; }
     mat.wireframe = ud.wire;
     const e = ud.sel ? 0.1 + 0.12 * pulse : ud.hover ? 0.2 : ud.rhover ? 0.085 : 0;
@@ -1464,7 +1464,7 @@ function boot() {
   for (const sw of SWEEPS) sw.restLength = sw.currentLength();
   window.__kinesis = {   // test and console handle
     API, NAV, MECH, POSE, STRUCT, select, startSection, focusRegion, back, pickAt, startLesson, mr: () => MR,
-    renderer, aoPass, scene, camera, skin: SKIN_MESH, skinBones: SKIN_HEAD.bones,
+    renderer, aoPass, scene, camera, skin: SKIN_MESH, skinBones: SKIN_HEAD.bones, softs: SOFTS,
     project(id, t = 0.5) {   // screen point of a structure (sweep midpoint or mesh centre)
       const st = STRUCT.get(id), sw = st.sweeps[0]; let p;
       if (sw) { sw.readAnchors(); p = curveThrough(sw._pts).getPointAt(t); } else p = structBox(st).getCenter(V());

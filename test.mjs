@@ -1,5 +1,5 @@
 // Drive the app in headless Chrome: real clicks through the raycaster, lessons, numbers, console errors.
-import { Browser, sleep } from 'file:///C:/Users/adity/.claude/skills/art-director/taste/scripts/lib/cdp.mjs';
+import { Browser, sleep } from './tools/cdp.mjs';
 import { mkdirSync } from 'node:fs';
 const size = process.argv[2] || '1440x900', [w, h] = size.split('x').map(Number);
 const out = new URL(`./shots/${size}/`, import.meta.url).pathname.replace(/^\/([A-Z]:)/, '$1');

@@ -1,5 +1,5 @@
 // Skin check: bends each joint and lists where skin edges stretch far beyond their rest length (a tear or a flap). node tools/stretch.mjs
-import { Browser, sleep } from 'file:///C:/Users/adity/.claude/skills/art-director/taste/scripts/lib/cdp.mjs';
+import { Browser, sleep } from './cdp.mjs';
 const root = process.cwd().split('\\').join('/') + '/', b = await Browser.launch({ width: 800, height: 600, extraArgs: ['--force_high_performance_gpu'] }), p = await b.newPage({ width: 800, height: 600 });
 await p.goto('file:///' + root + 'kinesis-anatomy-lab.html', { settleMs: 500 });
 for (let i = 0; i < 120 && !(await p.eval(`!!window.__kinesis && document.getElementById('loading').hidden`)); i++) await sleep(500);

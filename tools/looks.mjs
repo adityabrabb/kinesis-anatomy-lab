@@ -1,6 +1,6 @@
 // Close-up screenshots of the built page: node tools/looks.mjs <spec.json>, run from the project folder (works in worktrees).
-// spec = [{name, mode: skin|bone|muscle|full|ghost, at: structId or [x,y,z], dir: [x,y,z], dist, js?}] -> shots/look/<name>.jpg
-import { Browser, sleep } from 'file:///C:/Users/adity/.claude/skills/art-director/taste/scripts/lib/cdp.mjs';
+// spec = [{name, mode: skin|bone|muscle|vessel|nerve|full|ghost, at: structId or [x,y,z], dir: [x,y,z], dist, js?, pick?: [[x, y], ...]}] -> shots/look/<name>.jpg
+import { Browser, sleep } from './cdp.mjs';
 import { readFileSync, mkdirSync } from 'node:fs';
 const spec = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const root = process.cwd().split('\\').join('/') + '/';
@@ -11,6 +11,8 @@ const L = {
   bone: '{skin:0,bone:true,muscle:false,nerve:false,artery:false,vein:false}',
   muscle: '{skin:0,bone:true,muscle:true,nerve:false,artery:false,vein:false}',
   full: '{skin:0,bone:true,muscle:true,nerve:true,artery:true,vein:true}',
+  vessel: '{skin:0,bone:true,muscle:false,nerve:false,artery:true,vein:true}',
+  nerve: '{skin:0,bone:true,muscle:false,nerve:true,artery:false,vein:false}',
   ghost: '{skin:0.35,bone:true,muscle:true,nerve:false,artery:false,vein:false}',
 };
 const b = await Browser.launch({ width: w, height: h, extraArgs: ['--force_high_performance_gpu'] });
@@ -30,7 +32,7 @@ for (const s of spec) {
     k.API.view(${JSON.stringify(s.dir)}, ${s.dist}, t); return t.map(v => +v.toFixed(3)).join(','); })()`);
   await sleep(2600);
   await p.screenshot({ path: out + s.name + '.jpg', quality: 85 });
-  console.log(s.name, r);
+  console.log(s.name, r, s.pick ? await p.eval(`JSON.stringify(${JSON.stringify(s.pick)}.map(q => window.__kinesis.pickAt(...q)?.st?.id ?? null))`) : '');   // pick: what is drawn at these pixels
 }
 console.log('errors:', p.consoleErrors);
 await b.close(); process.exit(0);

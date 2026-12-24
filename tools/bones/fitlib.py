@@ -18,9 +18,9 @@ def load_app(d):   # first mesh of each structure is its bone; discs and rib car
         v, f, t = out[s['id']]; n = t[0][2] if s['id'] != 'skin' and len(t) > 1 else len(v); m = t[1][3] if n < len(v) else len(f); k0 = t[0][3] if n < len(v) else len(f)
         out[s['id']] = (v[:n], f[:k0], t)
     return out
-def rib_path(v, c, n=24):   # centre line of a rib from spine to front, as n points evenly spaced along it; c = chest centre
+def rib_path(v, c, n=24, floating=None):   # centre line of a rib from spine to front, as n points evenly spaced along it; c = chest centre
     a = np.unwrap(np.sort(np.arctan2(v[:, 0] - c[0], -(v[:, 2] - c[2])))); th = np.arctan2(v[:, 0] - c[0], -(v[:, 2] - c[2])); th = np.where(th > 0.9, th - 2 * np.pi, th)
-    if v[:, 0].min() < -.02 and np.ptp(v[:, 0]) < .13 and np.linalg.norm(np.ptp(v, 0)) < .145:   # floating ribs: short and nearly straight, so measure along their length
+    if floating if floating is not None else (v[:, 0].min() < -.02 and np.ptp(v[:, 0]) < .13 and np.linalg.norm(np.ptp(v, 0)) < .145):   # floating ribs: short and nearly straight, so measure along their length
         w = np.linalg.eigh(np.cov(v.T))[1][:, 2]; th = (v - v.mean(0)) @ (w * -np.sign(w[0]))
     e = np.linspace(np.quantile(th, .0008), np.quantile(th, .9992), 34); P = np.array([v[np.abs(th - m) < (e[1] - e[0]) * .8].mean(0) for m in e if (np.abs(th - m) < (e[1] - e[0]) * .8).sum() > 2])
     P[1:-1] = (P[:-2] + 2 * P[1:-1] + P[2:]) / 4; L = np.r_[0, np.cumsum(np.linalg.norm(np.diff(P, axis=0), axis=1))]

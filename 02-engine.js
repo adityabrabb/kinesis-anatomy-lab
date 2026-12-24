@@ -25,19 +25,13 @@ function realBone(key) {   // BufferGeometry in frame space, or null when this p
   geo.computeVertexNormals(); return geo;
 }
 
-// Every part drawn through headSurface() now has a scanned shape: realBone() supplies it, this only holds the place.
-function headSurface() { return new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(9), 3)).setIndex([0, 1, 2]); }
-const LL_TARS = [['navicular', [0.068, 0.05, 0.047], [0.009, 0.012, 0.008]], ['cuboid', [0.1, 0.032, 0.035], [0.012, 0.012, 0.014]], ['cunMed', [0.06, 0.04, 0.068], [0.008, 0.014, 0.012]], ['cunInt', [0.071, 0.044, 0.066], [0.007, 0.01, 0.01]], ['cunLat', [0.082, 0.04, 0.064], [0.007, 0.011, 0.011]]];   // tarsals (left side): centre, half-size
-// mandible body: a curved sheet between the rounded lower border (L) and the alveolar ridge under the lower teeth (U)
-const MAND_L = [0, -0.0305, 0.0775, 0.015, -0.03, 0.0725, 0.027, -0.0285, 0.058, 0.036, -0.026, 0.037, 0.0425, -0.0215, 0.012, 0.0475, -0.0155, -0.009, 0.0495, -0.013, -0.0145];
-const MAND_U = [0, -0.0115, 0.0745, 0.0135, -0.0115, 0.0695, 0.0238, -0.011, 0.0565, 0.0298, -0.0105, 0.0405, 0.032, -0.01, 0.024, 0.0345, -0.009, 0.008, 0.04, -0.007, -0.002];
-const MAND_BODY = (() => {
-  const P = (A, i) => V(A[i * 3], A[i * 3 + 1], A[i * 3 + 2]), T = [];
-  for (let i = 0; i < 6; i++) T.push([P(MAND_L, i), P(MAND_L, i + 1), P(MAND_U, i + 1)], [P(MAND_L, i), P(MAND_U, i + 1), P(MAND_U, i)]);
-  return triSet(T);
-})();
-const chainOf = (A, r) => A.flatMap((v, i) => (i % 3 === 2 ? [v, r] : [v]));
-const MAND_LC = chainOf(MAND_L, 0.0058), MAND_UC = chainOf(MAND_U, 0.0042);
+function insideBone(st) {   // spongy bone and marrow, made when a cut is opened for the first time
+  if (st.kind !== 'bone' || st.filled || !st.meshes[0]) return; st.filled = true;
+  for (const [part, key] of [['spongy', 'spongy'], ['marrow', 'marrowY']]) {
+    const g = realBone(`${st.id}#${part}`); if (!g) continue;
+    const m = ride(st.meshes[0].parent, g, st, key); m.userData.bbox = g.boundingBox; st.meshes.push(m);
+  }
+}
 
 // ─── 2.1 Renderer, scene, camera, controls ────────────────────────────────
 const canvas = document.getElementById('gl');
@@ -159,7 +153,7 @@ aoPass.blendIntensity = 0.7;
 // A mesh cut by the section plane shows its back faces through the cut; the shader paints
 // them as a flat "cap" in the tissue's cut colour, with a procedural micro-pattern
 // (muscle fascicles, nerve fascicles, trabecular bone).
-const CAP_ON = { value: 0 };
+const CAP_ON = { value: 0 }, CUT = { value: new THREE.Vector4(0, -1, 0, 1000) };
 const clipPlane = new THREE.Plane(V(0, -1, 0), 1000);   // parked far away until a section is cut
 const CLIP = [clipPlane];
 aoPass.normalMaterial.clippingPlanes = CLIP;
@@ -167,8 +161,8 @@ aoPass.normalMaterial.clippingPlanes = CLIP;
 // coat: wet clearcoat over living tissue; sheen: the velvet scatter of skin.
 const TISSUE = {
   bone:    { color: 0xe3d6b8, cap: 0xf3ead6, rough: 0.62, surf: 2, coat: 0.12 },
-  marrowY: { color: 0xd9a743, cap: 0xe4b64f, rough: 0.8, inner: true },
-  spongy:  { color: 0xbd5a4c, cap: 0xb9533f, rough: 0.9, pattern: 3, inner: true },
+  marrowY: { color: 0xd9a743, cap: 0xe4b64f, rough: 0.8, inner: true, host: 0xf3ead6 },
+  spongy:  { color: 0xbd5a4c, cap: 0xb9533f, rough: 0.9, pattern: 3, inner: true, host: 0xf3ead6 },
   disc:    { color: 0x9cc3d3, cap: 0xd4e6ee, rough: 0.4, coat: 0.5 },
   cart:    { color: 0xb4d0d8, cap: 0xcfe2ea, rough: 0.34, coat: 0.6 },
   tooth:   { color: 0xf4efe3, cap: 0xfbf7ee, rough: 0.25, coat: 0.6 },
@@ -177,23 +171,28 @@ const TISSUE = {
   nerve:   { color: 0xeab83a, cap: 0xf5d572, rough: 0.45, pattern: 2, surf: 1, fib: 0.0016, coat: 0.35 },
   artery:  { color: 0xc8282a, cap: 0xe46a52, rough: 0.34, coat: 0.7 },
   vein:    { color: 0x2f56b8, cap: 0x6a8fe4, rough: 0.36, coat: 0.7 },
-  heart:   { color: 0x9a2228, cap: 0x7f1d22, rough: 0.48, pattern: 1, coat: 0.6 },
-  brain:   { color: 0xe3b6ac, cap: 0xcf9f95, rough: 0.6, pattern: 2, coat: 0.3 },
+  heart:   { color: 0x84261f, cap: 0x6b1f1a, rough: 0.48, pattern: 1, coat: 0.6 },
+  brain:   { color: 0xe0aea2, cap: 0xc99a90, rough: 0.52, coat: 0.45 },
+  white:   { color: 0xe9d3c0, cap: 0xf0e4d2, rough: 0.55, coat: 0.4 },
+  whiteIn: { color: 0xf0e4d2, cap: 0xf0e4d2, rough: 0.6, inner: true, host: 0xc99a90 },
+  eye:     { color: 0xffffff, cap: 0xe9e4dc, rough: 0.16, vc: true, coat: 0.6 },
+  brow:    { color: 0x3a2418, cap: 0x3a2418, rough: 0.85 },
   skin:    { color: 0xe2a98a, cap: 0xefd27c, rough: 0.6, rim: 0.45, rimColor: 0xffc9ad, surf: 3, sheen: 0.7 },
 };
-const SHADER_KEY = 'kinesis-tissue-2';
+const SHADER_KEY = 'kinesis-tissue-6';
 function tissueMaterial(t) {
   // standard PBR (a clearcoat layer doubled the shading cost); wet tissue gets a lower roughness instead
   const m = new THREE.MeshStandardMaterial({
     color: t.color, roughness: (t.rough ?? 0.6) - (t.coat || 0) * 0.16, metalness: 0, vertexColors: !!t.vc,
     side: THREE.DoubleSide, clippingPlanes: CLIP,
   });
-  const cap = new THREE.Color(t.cap ?? t.color);
+  const cap = new THREE.Color(t.cap ?? t.color), host = new THREE.Color(t.host ?? 0);
   const rimColor = new THREE.Color(t.rimColor ?? 0xffffff);
   m.userData = { tissue: t, cur: 1, target: 1, wire: false };
   m.onBeforeCompile = sh => {
     sh.uniforms.uCap = { value: cap };
-    sh.uniforms.uCapOn = CAP_ON;
+    sh.uniforms.uCapOn = CAP_ON; sh.uniforms.uCut = CUT;
+    sh.uniforms.uHost = { value: host }; sh.uniforms.uInner = { value: t.inner ? 1 : 0 };
     sh.uniforms.uPattern = { value: t.pattern || 0 };
     sh.uniforms.uRim = { value: t.rim || 0 };
     sh.uniforms.uRimColor = { value: rimColor };
@@ -201,12 +200,12 @@ function tissueMaterial(t) {
     sh.uniforms.uFib = { value: t.fib || 0.002 };
     m.userData.shader = sh;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute vec4 fib;\nvarying vec4 vFib;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib;');
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWPos;\nattribute vec4 fib;\nattribute vec3 fibU, fibV, rest;\nvarying vec4 vFib;\nvarying vec3 vFibU, vFibV, vRest;')
+      .replace('#include <project_vertex>', '#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib; vFibU = fibU; vFibV = fibV; vRest = rest;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
-varying vec3 vWPos; varying vec4 vFib;
-uniform vec3 uCap; uniform float uCapOn; uniform float uPattern; uniform float uRim; uniform vec3 uRimColor; uniform float uSurf; uniform float uFib;
+varying vec3 vWPos, vFibU, vFibV, vRest; varying vec4 vFib;
+uniform vec3 uCap, uHost; uniform vec4 uCut; uniform float uInner; uniform float uCapOn; uniform float uPattern; uniform float uRim; uniform vec3 uRimColor; uniform float uSurf; uniform float uFib;
 vec3 kHash(vec3 p) { p = vec3(dot(p, vec3(127.1, 311.7, 74.7)), dot(p, vec3(269.5, 183.3, 246.1)), dot(p, vec3(113.5, 271.9, 124.6))); return fract(sin(p) * 43758.5453); }
 float kH1(vec3 p) { p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }   // cheap arithmetic hash
 float kNoise(vec3 p) {   // value noise
@@ -215,10 +214,21 @@ float kNoise(vec3 p) {   // value noise
   float e = kH1(i + vec3(0, 0, 1)), g = kH1(i + vec3(1, 0, 1)), h = kH1(i + vec3(0, 1, 1)), k = kH1(i + vec3(1, 1, 1));
   return mix(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(mix(e, g, f.x), mix(h, k, f.x), f.y), f.z);
 }
-vec3 kBump(vec3 pos, vec3 n, float hgt) {   // perturb the normal by a height field, using screen-space derivatives
+vec3 kBump(vec3 pos, vec3 n, vec2 g) {   // tilt the normal by a height field, given how fast the height changes per pixel across and up the screen
   vec3 sx = dFdx(pos), sy = dFdy(pos), r1 = cross(sy, n), r2 = cross(n, sx);
-  float det = dot(sx, r1); vec3 grad = sign(det) * (dFdx(hgt) * r1 + dFdy(hgt) * r2);
+  float det = dot(sx, r1); vec3 grad = sign(det) * (g.x * r1 + g.y * r2);
   return normalize(abs(det) * n - grad);
+}
+// Bundles of fibres seen from the side. q: place in the muscle's section, in bundle widths. Returns the height (0 in the grooves, 1 on the
+// crests), a shade for each bundle, and the slope of the height in q: worked out exactly, because pixel differences turn thin grooves into dots
+vec4 kBundle(vec2 q) {
+  vec2 i = floor(q), f = fract(q), r1 = vec2(9.0), r2 = vec2(9.0); float d1 = 99.0, d2 = 99.0, id = 0.0;
+  for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) {
+    vec2 g = vec2(float(x), float(y)), h = vec2(kH1(vec3(i + g, 3.7)), kH1(vec3(i + g, 9.1))), r = g + 0.1 + h * 0.8 - f; float d = dot(r, r);
+    if (d < d1) { d2 = d1; r2 = r1; d1 = d; r1 = r; id = h.x; } else if (d < d2) { d2 = d; r2 = r; }
+  }
+  d1 = sqrt(d1); d2 = sqrt(d2); float e = min((d2 - d1) / 0.6, 1.0);
+  return vec4(1.0 - (1.0 - e) * (1.0 - e), id, (r1 / max(d1, 1e-4) - r2 / max(d2, 1e-4)) * (2.0 * (1.0 - e) / 0.6));
 }
 float kCell(vec3 p) {
   vec3 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0;
@@ -229,35 +239,43 @@ float kCell(vec3 p) {
   return sqrt(d2) - sqrt(d1);
 }`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-// surface micro-detail: a height field kH (metres) for the bump, and albedo shading that follows it
-float kH = 0.0;
+// surface micro-detail: a height field, kept as its slope on screen (kG, metres per pixel), and albedo shading that follows it
+vec2 kG = vec2(0.0);
 if (uSurf > 0.5 && uSurf < 1.5) {
-  // fibres: vFib = (distance along the structure, cos, sin of the angle around it, bundles around)
-  bool hasFib = dot(vFib.yz, vFib.yz) > 0.25;   // meshes built without the attribute read (0,0,0,1)
-  vec2 cs = hasFib ? vFib.yz : vec2(1.0, 0.0); float cl = max(dot(cs, cs), 1e-4);
-  float th = atan(cs.y, cs.x), N = max(vFib.w, 1.0);
-  float wob = kNoise(vec3(vFib.x * 38.0, cs * 2.2));   // bundles wander and vary in width along the belly
-  float s = th / 6.2831853 * N + 0.9 * wob;
-  float dthx = (cs.x * dFdx(cs.y) - cs.y * dFdx(cs.x)) / cl, dthy = (cs.x * dFdy(cs.y) - cs.y * dFdy(cs.x)) / cl;
-  float fw = (abs(dthx) + abs(dthy)) * N / 6.2831853;
-  float amp = hasFib ? 1.0 - smoothstep(0.25, 0.7, fw) : 0.0;
-  float u = fract(s) * 2.0 - 1.0;
-  float bundle = sqrt(max(0.0, 1.0 - u * u));          // rounded fascicle, narrow groove between
-  float tend = smoothstep(0.42, 0.62, diffuseColor.g);   // pale vertex colour = tendon
-  kH = bundle * amp * uFib * 0.22;
-  float groove = smoothstep(0.0, 0.45, bundle);
-  diffuseColor.rgb *= mix(1.0, mix(mix(0.7, 1.03, groove), mix(0.9, 1.02, groove), tend), amp);
-  diffuseColor.rgb *= mix(0.9, 1.05, wob);              // slow tonal drift
+  // fibres. Swept shapes: vFib = (distance along the structure, cos, sin of the angle around it, bundles around).
+  // Scanned muscles (w below zero): vFib = (distance along, the fibre's place in the muscle's widest section, minus the bundle width), all in metres
+  float tend = smoothstep(0.32, 0.52, diffuseColor.g);   // pale vertex colour = tendon
+  if (vFib.w < 0.0) {
+    vec2 q = (vFib.yz + 0.5 * vec2(dot(vFibU, vRest), dot(vFibV, vRest))) / -vFib.w;   // curved inside each triangle, so fibres do not kink at its edges
+    vec4 dq = vec4(dFdx(q), dFdy(q)); float along = vFib.x, px = length(dq);
+    float drift = kNoise(vec3(q * 0.45, along * 24.0)), show = mix(0.3, 1.0, smoothstep(0.2, 0.75, drift));   // bundles come and go along the belly
+    q += 0.35 * (vec2(kNoise(vec3(q * 0.5 + 7.0, along * 12.0)), kNoise(vec3(q * 0.5 + 31.0, along * 12.0))) - 0.5);
+    vec4 b = kBundle(q), t = kBundle(q * 3.3 + 11.0);   // bundles, and the finer strands inside them
+    float sb = show * (1.0 - smoothstep(0.35, 0.9, px)), st = 1.0 - smoothstep(0.12, 0.3, px); vec2 g = (b.zw * sb * 0.08 + t.zw * 3.3 * st * 0.006) * -vFib.w * mix(1.0, 0.6, tend);
+    kG = vec2(dot(g, dq.xy), dot(g, dq.zw));
+    float shade = mix(1.0, mix(0.66, 1.04, smoothstep(0.0, 0.75, b.x)), sb) * mix(1.0, mix(0.9, 1.03, t.x), st) * mix(0.9, 1.08, kNoise(vec3(q * 1.7 + 3.0, along * 9.0)));
+    diffuseColor.rgb *= mix(shade, mix(1.0, shade, 0.6), tend) * mix(0.9, 1.06, drift);
+  } else {
+    bool hasFib = dot(vFib.yz, vFib.yz) > 0.25;   // meshes built without the attribute read (0,0,0,1)
+    vec2 cs = hasFib ? vFib.yz : vec2(1.0, 0.0); float cl = max(dot(cs, cs), 1e-4);
+    float N = max(vFib.w, 1.0), wob = kNoise(vec3(vFib.x * 38.0, cs * 2.2));   // bundles wander and vary in width along the belly
+    float s = atan(cs.y, cs.x) / 6.2831853 * N + 0.9 * wob;
+    vec2 ds = vec2(cs.x * dFdx(cs.y) - cs.y * dFdx(cs.x), cs.x * dFdy(cs.y) - cs.y * dFdy(cs.x)) / cl * N / 6.2831853;
+    float amp = hasFib ? 1.0 - smoothstep(0.25, 0.7, abs(ds.x) + abs(ds.y)) : 0.0, u = fract(s) * 2.0 - 1.0;
+    kG = -4.0 * u * abs(u) * ds * amp * uFib * 0.16;          // rounded fascicle, soft groove between
+    float groove = smoothstep(0.0, 0.55, 1.0 - abs(u));
+    diffuseColor.rgb *= mix(1.0, mix(mix(0.72, 1.03, groove), mix(0.9, 1.02, groove), tend), amp) * mix(0.9, 1.05, wob);   // and a slow tonal drift
+  }
 } else if (uSurf > 1.5 && uSurf < 2.5) {
   float p = kNoise(vWPos * 420.0);
-  kH = p * 0.00012;
+  kG = vec2(dFdx(p), dFdy(p)) * 0.00012;
   diffuseColor.rgb *= mix(0.94, 1.02, p);
 } else if (uSurf > 2.5) {
   float p = kNoise(vWPos * 1800.0);
-  kH = p * 0.00004;
+  kG = vec2(dFdx(p), dFdy(p)) * 0.00004;
 }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-if (uSurf > 0.5) normal = kBump(-vViewPosition, normal, kH);`)
+if (uSurf > 0.5) normal = kBump(-vViewPosition, normal, kG);`)
       .replace('#include <opaque_fragment>', `if (uRim > 0.0) {
   float fr = pow(1.0 - abs(dot(normalize(vViewPosition), normal)), 2.2);
   outgoingLight += uRimColor * fr * uRim;
@@ -265,11 +283,12 @@ if (uSurf > 0.5) normal = kBump(-vViewPosition, normal, kH);`)
 }
 #include <opaque_fragment>`)
       .replace('#include <dithering_fragment>', `#include <dithering_fragment>
-if (uCapOn > 0.5 && !gl_FrontFacing) {
-  vec3 c = uCap;
-  if (uPattern > 0.5 && uPattern < 1.5) { float e = kCell(vWPos * 240.0); c *= mix(0.6, 1.0, smoothstep(0.02, 0.1, e)); }
-  else if (uPattern > 1.5 && uPattern < 2.5) { float e = kCell(vWPos * 1150.0); c = mix(c * 0.7, c, smoothstep(0.03, 0.12, e)); }
-  else if (uPattern > 2.5) { float e = kCell(vWPos * 700.0); c = mix(vec3(0.93, 0.89, 0.8), c, smoothstep(0.03, 0.1, e)); }
+if (uCapOn > 0.5 && uInner > 0.5 && gl_FrontFacing) gl_FragColor = linearToOutputTexel(vec4(uHost, 1.0));   // tissue inside another, seen past the cut: here the cut runs through the outer one
+else if (uCapOn > 0.5 && !gl_FrontFacing) {
+  vec3 c = uCap, eye = cameraPosition - vWPos, P = vWPos + eye * clamp(-(dot(uCut.xyz, vWPos) + uCut.w) / dot(uCut.xyz, eye), 0.0, 1.0);   // the spot on the cut itself
+  if (uPattern > 0.5 && uPattern < 1.5) { float e = kCell(P * 240.0); c *= mix(0.6, 1.0, smoothstep(0.02, 0.1, e)); }
+  else if (uPattern > 1.5 && uPattern < 2.5) { float e = kCell(P * 1150.0); c = mix(c * 0.7, c, smoothstep(0.03, 0.12, e)); }
+  else if (uPattern > 2.5) { float e = kCell(P * 700.0); c = mix(vec3(0.93, 0.89, 0.8), c, smoothstep(0.03, 0.1, e)); }
   gl_FragColor = linearToOutputTexel(vec4(c, 1.0));
 }`);
   };
@@ -278,29 +297,8 @@ if (uCapOn > 0.5 && !gl_FrontFacing) {
 }
 
 // ─── 2.3 Geometry kit ─────────────────────────────────────────────────────
-function prep(g) { let n = g.index ? g.toNonIndexed() : g; if (n.attributes.uv) n.deleteAttribute('uv'); if (n.attributes.uv1) n.deleteAttribute('uv1'); if (n.attributes.fib) n.deleteAttribute('fib'); return n; }
-function merge(list) { const gs = list.filter(Boolean).map(prep); return gs.length === 1 ? gs[0] : mergeGeometries(gs, false); }
 function ell(rx, ry, rz, c, seg = 14) { const g = new THREE.SphereGeometry(1, seg, Math.max(8, Math.round(seg * 0.7))); g.scale(rx, ry, rz); g.translate(c.x, c.y, c.z); return g; }
-function orientTo(g, a, b) {
-  const d = b.clone().sub(a); const L = d.length();
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), d.normalize()));
-  g.translate(a.x, a.y, a.z); return L;
-}
-function cyl(a, b, r1, r2 = r1, seg = 12) {   // r1 at a, r2 at b
-  const L = a.distanceTo(b); const g = new THREE.CylinderGeometry(r2, r1, L, seg, 1); g.translate(0, L / 2, 0); orientTo(g, a, b); return g;
-}
-function latheBone(a, b, radii, seg = 16) {     // smooth radius profile from a to b
-  const L = a.distanceTo(b);
-  const ctrl = radii.map((r, i) => new THREE.Vector2(r, (L * i) / (radii.length - 1)));
-  const pts = new THREE.SplineCurve(ctrl).getPoints(Math.max(16, radii.length * 5));
-  pts.unshift(new THREE.Vector2(0.0001, 0)); pts.push(new THREE.Vector2(0.0001, L));
-  const g = new THREE.LatheGeometry(pts, seg); orientTo(g, a, b); return g;
-}
-function torusAt(c, R, r, axis, arc = Math.PI * 2) {
-  const g = new THREE.TorusGeometry(R, r, 8, 24, arc);
-  g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 0, 1), axis.clone().normalize()));
-  g.translate(c.x, c.y, c.z); return g;
-}
+function tint(g, hex) { const o = new THREE.Color(hex), n = g.attributes.position.count, c = new Float32Array(n * 3); for (let i = 0; i < n; i++) o.toArray(c, i * 3); g.setAttribute('color', new THREE.BufferAttribute(c, 3)); return g; }
 function plate(outline, thick) {                 // a thin flat bone (scapula) from a 3D outline
   const p0 = outline[0], u = outline[1].clone().sub(p0).normalize();
   const n = outline[1].clone().sub(p0).cross(outline[Math.floor(outline.length / 2)].clone().sub(p0)).normalize();
@@ -391,12 +389,6 @@ function sweepFill(geo, curve, S, R, profile, refAt, hollow, girth = 1) {
 function curveThrough(pts) {
   return pts.length === 2 ? new THREE.LineCurve3(pts[0].clone(), pts[1].clone()) : new THREE.CatmullRomCurve3(pts.map(p => p.clone()), false, 'centripetal');
 }
-// static sweep in world coordinates (ribs, clavicle, mandible…)
-function staticSweep(ptsW, profile, ref = V(0, 1, 0), S = 24, R = 10) {
-  const geo = makeSweepGeometry(S, R, 0, null);
-  sweepFill(geo, curveThrough(ptsW), S, R, profile, (t, out) => out.copy(ref), 0);
-  return geo;
-}
 // Body build: skin (subcutaneous fat) and muscle girth follow body mass; bones keep their size.
 // At fixed height, mass ∝ girth², so the envelope scales with √(m/70). Muscle changes far less than fat.
 // The shrink-wrapped skin sits one fat layer above the tissue: ~1 cm at 70 kg, ~0.5 cm lean, ~2.5 cm at 130 kg.
@@ -446,6 +438,7 @@ class Sweep {
     if (this.restLength == null) this.restLength = pl;
     this.length = pl;
     this.bulge = clamp(Math.pow(this.restLength / Math.max(pl, 1e-4), 0.55), 0.8, 1.38);
+    if (!this.mesh) return true;   // a line of pull only: the scanned muscle is drawn by Soft
     let refAt;
     if (this.refMode === 'out') {
       const r = this.refLocal.clone().applyQuaternion(this.refFrame.getWorldQuaternion(this._q));
@@ -488,6 +481,7 @@ class Sheet extends Sweep {
     this.grid.forEach((c, j) => c.forEach((a, i) => { a.getWorldPosition(_p); if (_p.distanceToSquared(this._g[j][i]) > 1e-14) { this._g[j][i].copy(_p); changed = true; } }));
     if (!changed && !force) return false;
     this.length = this.polyLength(); if (this.restLength == null) this.restLength = this.length;
+    if (!this.mesh) return true;
     const { S, R, _g: C, _row: row, _s: M } = this, H = R / 2, W = H + 1, nc = C.length, nr = row.length, geo = this.geometry, ud = geo.userData;
     const pos = geo.attributes.position.array, fib = geo.attributes.fib.array;
     const cr = f => [(-f + 2 * f * f - f * f * f) / 2, (2 - 5 * f * f + 3 * f * f * f) / 2, (f + 4 * f * f - 3 * f * f * f) / 2, (f * f * f - f * f) / 2];   // Catmull-Rom weights
@@ -533,16 +527,16 @@ function matFor(st, key) {
   if (!st._m[key]) { st._m[key] = tissueMaterial(TISSUE[key]); st.mats.push(st._m[key]); }
   return st._m[key];
 }
-function attachMesh(frame, geo, st, key, extra = {}) {
-  frame.updateMatrixWorld(true);
-  const real = key === 'bone' ? realBone(st.id) : key === 'tooth' ? realBone(st.id + '#teeth') : null;
-  if (real) geo = real; else geo.applyMatrix4(frame.matrixWorld.clone().invert());
+function ride(frame, geo, st, key, extra = {}) {   // hang a shape, given in the space of a joint, on that joint
   geo.computeBoundingSphere(); geo.computeBoundingBox();
   const m = new THREE.Mesh(geo, matFor(st, key));
   m.userData.sid = st.id; m.userData.region = extra.region || st.region;
   if (TISSUE[key].inner) { m.userData.inner = true; m.visible = false; st.innerMeshes.push(m); }
   Object.assign(m.userData, extra);
   frame.add(m); return m;
+}
+function attachMesh(frame, geo, st, key, extra) {   // the same for a shape given in world metres
+  frame.updateMatrixWorld(true); return ride(frame, geo.applyMatrix4(frame.matrixWorld.clone().invert()), st, key, extra);
 }
 function addSweepMesh(st, sw, key, extra = {}) {
   sw.geometry.userData.fibSpacing = TISSUE[key].fib;
@@ -583,38 +577,48 @@ const POINTS = { C: {}, R: {}, L: {} };  // useful world rest points
 const pelvisF = pivot('pelvis', body, V(0, 0.95, 0));
 FR.C.pelvis = pelvisF;
 
-// Vertebral column: each pivot sits at the bottom of its disc; tilt builds the curves.
-const SPINE_DEF = [
-  ['L5', 'L', 0.036, 0.024, 15], ['L4', 'L', 0.036, 0.024, 8], ['L3', 'L', 0.036, 0.023, 0], ['L2', 'L', 0.036, 0.022, -6], ['L1', 'L', 0.035, 0.021, -10],
-  ['T12', 'T', 0.023, 0.02, -10], ['T11', 'T', 0.023, 0.019, -9], ['T10', 'T', 0.022, 0.018, -7], ['T9', 'T', 0.022, 0.0175, -5], ['T8', 'T', 0.022, 0.017, -3],
-  ['T7', 'T', 0.022, 0.0165, -1], ['T6', 'T', 0.022, 0.016, 1], ['T5', 'T', 0.022, 0.0155, 3], ['T4', 'T', 0.022, 0.015, 6], ['T3', 'T', 0.022, 0.0145, 9],
-  ['T2', 'T', 0.022, 0.014, 12], ['T1', 'T', 0.022, 0.0135, 15],
-  ['C7', 'C', 0.018, 0.012, 14], ['C6', 'C', 0.017, 0.0115, 9], ['C5', 'C', 0.017, 0.011, 4], ['C4', 'C', 0.017, 0.011, 0], ['C3', 'C', 0.017, 0.0105, -4],
-  ['C2', 'C', 0.02, 0.0105, -8], ['C1', 'C', 0.016, 0.0105, -10],
+// Joint centres in metres, read off the scanned skeleton by tools/bones/joints.py. Spine: [height, depth], the middle of the disc below each vertebra.
+const SPINE = {
+  L5: [1.021, -0.0366], L4: [1.0548, -0.0253], L3: [1.0856, -0.0148], L2: [1.1215, -0.0113], L1: [1.1562, -0.0151],
+  T12: [1.1867, -0.0233], T11: [1.2173, -0.032], T10: [1.2458, -0.0405], T9: [1.2739, -0.0478], T8: [1.3019, -0.0533], T7: [1.3277, -0.0586],
+  T6: [1.3545, -0.0614], T5: [1.3819, -0.0604], T4: [1.4076, -0.0575], T3: [1.4307, -0.0509], T2: [1.4524, -0.0425], T1: [1.4732, -0.0352],
+  C7: [1.4912, -0.0302], C6: [1.5078, -0.0269], C5: [1.5243, -0.025], C4: [1.5408, -0.0261], C3: [1.5573, -0.0282], C2: [1.574, -0.0307], C1: [1.5939, -0.0302], head: [1.608, -0.0379],
+};
+// Limbs, right side: [outwards, height, depth]. SC inner end of the collar bone, AC its outer end, GH shoulder, E elbow, RH and UH heads of radius and ulna, W wrist, H hip, K knee, A ankle, ST below the ankle bone.
+const JOINT_AT = {
+  SC: [0.0168, 1.4389, 0.0302], AC: [0.1474, 1.471, -0.0422], GH: [0.1626, 1.4373, -0.0348], E: [0.1872, 1.1563, -0.0348], RH: [0.2065, 1.1457, -0.0372], UH: [0.197, 0.9118, -0.0388], W: [0.2085, 0.8918, -0.0347],
+  H: [0.0891, 0.92, -0.03], K: [0.0702, 0.4872, -0.0386], A: [0.0644, 0.0735, -0.0299], ST: [0.0723, 0.0588, -0.0392],
+};
+// The line each hinge turns about (right side), as its joint surfaces show it. Bending the elbow and knee, raising the foot and turning the sole inwards count as positive.
+const HINGE = { elb: [-0.947, 0.284, -0.149], tib: [0.993, -0.077, -0.093], foot: [-0.816, -0.275, -0.509], foot2: [0.1, 0.66, 0.74] };
+// How the shoulder girdle follows a raised arm: the turn (right side, degrees) that the collar bone makes on the breastbone, and the shoulder blade on the collar bone,
+// for each degree the blade turns upwards. Fitted so that the blade glides round these ribs, close to the measurements of Ludewig et al. 2009.
+const GIRDLE = { clav: [0.0268, -0.4601, -0.1898], scap: [-0.9833, 0.9261, -0.2887] };
+const LEAN = 5;   // at rest the upper arm hangs this many degrees out from the body
+// Fingers and thumb: joint, frame it hangs from, place, the line it bends about (right side), and how far it bends when the hand closes (1 = as far as the knuckles).
+const FINGER_AT = [
+  ['mcp0', 'hand', [0.228, 0.8159, -0.0509], [-0.942, 0.328, -0.07], 1], ['pip0', 'mcp0', [0.2383, 0.7744, -0.0498], [-0.942, 0.328, -0.07], 1.1], ['dip0', 'pip0', [0.2446, 0.7523, -0.0403], [-0.967, 0.253, 0.028], 0.8],
+  ['mcp1', 'hand', [0.208, 0.8193, -0.0481], [-0.987, -0.056, -0.149], 1], ['pip1', 'mcp1', [0.2112, 0.7725, -0.0408], [-0.987, -0.056, -0.149], 1.1], ['dip1', 'pip1', [0.2127, 0.7439, -0.0315], [-0.999, 0.024, -0.038], 0.8],
+  ['mcp2', 'hand', [0.1894, 0.8249, -0.0456], [-0.902, -0.088, -0.422], 1], ['pip2', 'mcp2', [0.188, 0.7808, -0.0384], [-0.902, -0.088, -0.422], 1.1], ['dip2', 'pip2', [0.1875, 0.7533, -0.0265], [-0.927, -0.189, -0.323], 0.8],
+  ['mcp3', 'hand', [0.1741, 0.8319, -0.0385], [-0.937, -0.338, -0.088], 1], ['pip3', 'mcp3', [0.1667, 0.7963, -0.0328], [-0.937, -0.338, -0.088], 1.1], ['dip3', 'pip3', [0.1609, 0.7766, -0.0251], [-0.947, -0.215, -0.239], 0.8],
+  ['tmcp', 'hand', [0.2521, 0.8507, -0.0291], [-0.345, 0.175, 0.922], 0.5], ['tip', 'tmcp', [0.2618, 0.8195, -0.0275], [-0.575, 0.37, 0.729], 0.7],
 ];
 {
-  let parent = pelvisF, wp = V(0, 1.025, -0.045);
-  for (const [id, type, h, rb, tilt] of SPINE_DEF) {
-    const pv = pivot(id, parent, wp, tilt);
-    const hd = type === 'L' ? 0.009 : 0.005, hb = h - hd;
-    const rc = type === 'L' ? 0.0115 : type === 'T' ? 0.0085 : 0.0095;
-    VERT[id] = { id, type, h, hd, hb, rb, rc, pivot: pv, center: pv.localToWorld(V(0, hd + hb / 2, 0)) };
-    FR.C[id] = pv;
-    wp = pv.localToWorld(V(0, h, 0)); parent = pv;
-  }
-  FR.C.thorax = FR.C.T12;
-  const headF = pivot('head', parent, wp, 0);
-  FR.C.head = headF; POINTS.C.AO = wp.clone();
+  const ids = Object.keys(SPINE), at = id => V(0, ...SPINE[id]); let parent = pelvisF;
+  ids.forEach((id, i) => {
+    const up = ids[i + 1], d = up && at(up).sub(at(id)), pv = parent = pivot(id, parent, at(id), d ? Math.atan2(d.z, d.y) / DEG : 0);   // each frame leans along the spine
+    FR.C[id] = pv; if (up) VERT[id] = { id, type: id[0], pivot: pv, center: at(id).lerp(at(up), 0.5) };
+  });
+  FR.C.thorax = FR.C.T12; POINTS.C.AO = at('head');
 }
 const AO = POINTS.C.AO;
 
 // Limb pivots (all world-aligned at rest so DOF axes are anatomical axes)
 for (const sd of SIDES) {
   const s = sd.s, F = FR[sd.k], P = POINTS[sd.k];
-  P.AC = V(0.165 * s, 1.465, 0.0); P.GH = V(0.185 * s, 1.405, -0.025); P.E = V(0.19 * s, 1.105, -0.03);
-  P.RH = V(0.21 * s, 1.095, -0.025); P.UH = V(0.172 * s, 0.868, -0.03); P.W = V(0.195 * s, 0.858, -0.027);
-  P.H = V(0.085 * s, 0.92, 0.01); P.K = V(0.09 * s, 0.49, 0.0); P.A = V(0.08 * s, 0.085, -0.005); P.ST = V(0.08 * s, 0.058, -0.006);
-  F.scap = pivot('scap' + sd.k, FR.C.thorax, P.AC);
+  for (const [k, [x, y, z]] of Object.entries(JOINT_AT)) P[k] = V(x * s, y, z);
+  F.clav = pivot('clav' + sd.k, FR.C.thorax, P.SC);
+  F.scap = pivot('scap' + sd.k, F.clav, P.AC);
   F.hum = pivot('hum' + sd.k, F.scap, P.GH);
   F.elb = pivot('elb' + sd.k, F.hum, P.E);
   F.rad = pivot('rad' + sd.k, F.elb, P.RH);
@@ -624,810 +628,88 @@ for (const sd of SIDES) {
   F.tib = pivot('tib' + sd.k, F.fem, P.K);
   F.foot = pivot('foot' + sd.k, F.tib, P.A);
   F.foot2 = pivot('foot2' + sd.k, F.foot, P.ST);
-  // fingers: [name, MC base x, MC head y, phalanx lengths]
-  F.fingers = [];
-  const FING = [['Index', 0.207, 0.752, [0.04, 0.025, 0.018]], ['Middle', 0.195, 0.75, [0.045, 0.028, 0.019]], ['Ring', 0.184, 0.754, [0.042, 0.027, 0.019]], ['Little', 0.173, 0.758, [0.033, 0.019, 0.016]]];
-  FING.forEach(([nm, x, yh, lens], fi) => {
-    const head = V(x * s, yh, -0.022);
-    const mcp = pivot(`mcp${fi}${sd.k}`, F.hand, head);
-    const pip = pivot(`pip${fi}${sd.k}`, mcp, head.clone().add(V(0, -lens[0], 0.001)));
-    const dip = pivot(`dip${fi}${sd.k}`, pip, head.clone().add(V(0, -lens[0] - lens[1], 0.0015)));
-    F.fingers.push({ nm, n: fi + 2, x, yh, lens, head, mcp, pip, dip, axis: [-1, 0, 0] });
-  });
-  const tHead = V(0.233 * s, 0.787, -0.006), tDir = V(0.3 * s, -1, 0.42).normalize();
-  const tm = pivot(`tmcp${sd.k}`, F.hand, tHead);
-  const tip = pivot(`tip${sd.k}`, tm, tHead.clone().addScaledVector(tDir, 0.031));
-  F.thumb = { head: tHead, dir: tDir, mcp: tm, ip: tip, lens: [0.031, 0.024], axis: [-0.45, 0, -s] };
+  for (const [k, [x, y, z]] of Object.entries({ ...HINGE, ...GIRDLE })) F[k].userData.axis = V(x, -y * s, -z * s);   // the left side turns as the mirror image
+  F.grip = FINGER_AT.map(([name, on, [x, y, z], [ax, ay, az], by]) => ({ pv: F[name] = pivot(name + sd.k, F[on], V(x * s, y, z)), axis: [ax, -ay * s, -az * s], by }));
 }
 
 // ─── 2.7 Bones ────────────────────────────────────────────────────────────
+// Every bone, tooth and disc is a scanned shape (00-bones.js), stored in the space of the joint it rides on.
 function boneStruct(id, base, info, region, side, extra = {}) {
   return defStruct(Object.assign({ id, base, kind: 'bone', layer: 'bone', region, side, info }, extra));
 }
-function longBoneInner(st, frame, a, b, rMed, ends) {
-  attachMesh(frame, cyl(lerpV(a, b, 0.22), lerpV(a, b, 0.8), rMed, rMed, 12), st, 'marrowY');
-  if (ends) for (const e of ends) attachMesh(frame, ell(e[1], e[2], e[3], e[0], 12), st, 'spongy');
+function bone(frame, id, base, info, region, side, extra) {
+  const st = boneStruct(id, base, info, region, side, extra);
+  for (const [part, key] of [['', 'bone'], ['#teeth', 'tooth'], ['#disc', 'disc']]) { const g = realBone(id + part); if (g) ride(frame, g, st, key); }
+  return st;
 }
+const ROMAN = ['I', 'II', 'III', 'IV', 'V'], cap1 = s => s[0].toUpperCase() + s.slice(1);
 
-// vertebrae + discs
-// Each vertebra: waisted body (kidney-shaped in the lumbar spine), pedicles, an arch of laminae round the canal, articular processes,
-// transverse processes and a spinous process that differs by region (long and tile-like in T4-T9, blade-like in L, bifid in C3-C6).
-// Body width/depth follow published CT/cadaver means (thoracic width 2.6-4.2 cm, depth 1.7-3.0 cm; lumbar width 4.3-5.1 cm, depth 3.0-3.3 cm).
-const TRUNK_SPANG = { T1: 18, T2: 28, T3: 38, T4: 48, T5: 55, T6: 58, T7: 58, T8: 56, T9: 50, T10: 38, T11: 22, T12: 10 };   // spinous process, degrees below horizontal
-function trunkVertBody(wx, wz, hb, seg, kidney) {
-  const N = 10, mid = []; for (let j = 0; j <= N; j++) { const u = j / N; mid.push(new THREE.Vector2(j === 0 || j === N ? 0.0001 : 0.88 + 0.12 * Math.pow(Math.abs(2 * u - 1), 2.2) + 0.05 * (u < 0.1 || u > 0.9 ? 1 : 0), u * hb)); }
-  const g = new THREE.LatheGeometry(mid, seg);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) {
-    let x = p.getX(i) * wx, z = p.getZ(i) * wz;
-    if (kidney && z < 0) z += kidney * wz * Math.max(0, 1 - (x / wx) * (x / wx) * 1.8);   // concave back wall
-    p.setXYZ(i, x, p.getY(i), z);
-  }
-  g.computeVertexNormals(); return g;
+for (const { id, type, pivot: pv } of Object.values(VERT)) {   // vertebrae, each with the disc below it
+  const n = +id.slice(1), region = { C: 'head', T: 'thorax', L: 'core' }[type], tname = { C: 'Cervical', T: 'Thoracic', L: 'Lumbar' }[type];
+  bone(pv, `vert.${id}`, 'vertebra', {
+    name: `${id} vertebra`, latin: `Vertebra ${tname.toLowerCase()}is ${n}`, type: `Irregular bone · ${tname} vertebra`,
+    plain: {
+      C1: 'Atlas: a ring with no body that carries the skull (named after Atlas holding up the sky). The "yes" nod happens above it.',
+      C2: 'Axis: its peg (dens) projects up into the atlas. About half of all neck rotation, the "no" movement, happens at C1–C2.',
+      C7: 'Vertebra prominens: its long spinous process is the bump you feel at the base of the neck.',
+    }[id] || (type === 'L' ? 'A lumbar vertebra: the biggest and strongest, carrying the weight of everything above.' : type === 'T' ? 'A thoracic vertebra: it carries a pair of ribs and has a long spine pointing down like a roof tile.' : 'A cervical vertebra: small and light, with holes in its transverse processes for the vertebral arteries.'),
+    landmarks: type === 'C' ? 'Body, vertebral foramen, bifid spinous process, transverse foramina (vertebral artery), facet joints.' : type === 'T' ? 'Heart-shaped body, costal facets for the rib heads, long downward spinous process, transverse costal facets.' : 'Large kidney-shaped body, thick pedicles, hatchet-shaped spinous process, mammillary processes.',
+    joints: `Intervertebral disc below (nucleus pulposus inside the annulus fibrosus); facet (zygapophyseal) joints with ${id === 'L5' ? 'the sacrum' : 'its neighbours'}.`,
+    clinical: type === 'L' ? 'L4–L5 and L5–S1 discs herniate most often, pressing on the L5 or S1 root ("sciatica"). The cord ends at L1–L2, so lumbar punctures are done lower.' : type === 'C' ? 'C5–C6 and C6–C7 are the commonest levels for neck disc problems and fractures.' : 'Ribs and the sternum make the thoracic spine the stiffest region; osteoporotic wedge fractures cause a stoop (kyphosis).',
+    fact: `Part of the 24 movable vertebrae: 7 cervical, 12 thoracic, 5 lumbar. ${type === 'C' ? 'Almost every mammal, giraffe included, has 7 neck vertebrae.' : ''}`,
+  }, region, 'C', { label: id });
 }
-function trunkVertArch(rc, tt, h, zc, y0, a0 = 168, a1 = 372) {   // laminae: an annular sector round the canal, extruded vertically
-  const outer = [], inner = [];
-  for (let a = a0; a <= a1; a += 12) { const ph = a * DEG; outer.push(new THREE.Vector2((rc + tt) * Math.cos(ph), -(zc + (rc + tt) * Math.sin(ph)))); inner.push(new THREE.Vector2(rc * Math.cos(ph), -(zc + rc * Math.sin(ph)))); }
-  const shape = new THREE.Shape([...outer, ...inner.reverse()]);
-  const g = new THREE.ExtrudeGeometry(shape, { depth: h, bevelEnabled: false, curveSegments: 1 });
-  g.rotateX(-Math.PI / 2); g.translate(0, y0, 0); return g;
-}
-{
-  const VINFO = {
-    C1: 'Atlas: a ring with no body that carries the skull (named after Atlas holding up the sky). The "yes" nod happens above it.',
-    C2: 'Axis: its peg (dens) projects up into the atlas. About half of all neck rotation, the "no" movement, happens at C1–C2.',
-    C7: 'Vertebra prominens: its long spinous process is the bump you feel at the base of the neck.',
-  };
-  for (const [id, type, h, rb] of SPINE_DEF) {
-    const v = VERT[id], pv = v.pivot, hd = v.hd, hb = v.hb, yc = hd + hb / 2, rc = v.rc;
-    const n = +id.slice(1), region = type === 'C' ? 'head' : type === 'T' ? 'thorax' : 'core';
-    const tname = type === 'C' ? 'Cervical' : type === 'T' ? 'Thoracic' : 'Lumbar';
-    const info = {
-      name: `${id} vertebra`, latin: `Vertebra ${tname.toLowerCase()}is ${n}`, type: `Irregular bone · ${tname} vertebra`,
-      plain: VINFO[id] || (type === 'L' ? 'A lumbar vertebra: the biggest and strongest, carrying the weight of everything above.' : type === 'T' ? 'A thoracic vertebra: it carries a pair of ribs and has a long spine pointing down like a roof tile.' : 'A cervical vertebra: small and light, with holes in its transverse processes for the vertebral arteries.'),
-      landmarks: type === 'C' ? 'Body, vertebral foramen, bifid spinous process, transverse foramina (vertebral artery), facet joints.' : type === 'T' ? 'Heart-shaped body, costal facets for the rib heads, long downward spinous process, transverse costal facets.' : 'Large kidney-shaped body, thick pedicles, hatchet-shaped spinous process, mammillary processes.',
-      joints: `Intervertebral disc below (nucleus pulposus inside the annulus fibrosus); facet (zygapophyseal) joints with ${type === 'L' && n === 5 ? 'the sacrum' : 'its neighbours'}.`,
-      clinical: type === 'L' ? 'L4–L5 and L5–S1 discs herniate most often, pressing on the L5 or S1 root ("sciatica"). The cord ends at L1–L2, so lumbar punctures are done lower.' : type === 'C' ? 'C5–C6 and C6–C7 are the commonest levels for neck disc problems and fractures.' : 'Ribs and the sternum make the thoracic spine the stiffest region; osteoporotic wedge fractures cause a stoop (kyphosis).',
-      fact: `Part of the 24 movable vertebrae: 7 cervical, 12 thoracic, 5 lumbar. ${type === 'C' ? 'Almost every mammal, giraffe included, has 7 neck vertebrae.' : ''}`,
-    };
-    const st = boneStruct(`vert.${id}`, 'vertebra', info, region, 'C', { label: id });
-    const L = type === 'L', T = type === 'T', Cv = type === 'C';
-    const wx = rb * (L ? 1.07 : T ? 1.0 : 1.06), wz = rb * (L ? 0.78 : T ? 0.82 : 0.78);
-    const zc = -(rb + rc * 0.85), tt = L ? 0.0050 : T ? 0.0036 : 0.0028, lamH = hb * (L ? 0.78 : T ? 0.76 : 0.68);
-    const gs = [];
-    if (id !== 'C1') { const b = trunkVertBody(wx, wz, hb, 20, L ? 0.2 : T ? 0.14 : 0.1); b.translate(0, hd, 0); gs.push(b); }
-    gs.push(trunkVertArch(rc, tt, lamH, zc, yc - lamH / 2, id === 'C1' ? 4 : 168, id === 'C1' ? 356 : 372));
-    for (const sx of [-1, 1]) {
-      const pr = L ? 0.0056 : T ? 0.0040 : 0.0030;
-      if (id !== 'C1') gs.push(cyl(V(sx * wx * 0.6, yc + hb * 0.12, -wz * 0.72), V(sx * (rc + tt * 0.5), yc + hb * 0.08, zc + rc * 0.45), pr, pr * 0.85, 8));   // pedicle
-      // articular processes: superior (above the lamina) and inferior (below, slightly behind)
-      gs.push(ell(L ? 0.0046 : 0.0040, L ? 0.0072 : 0.0050, L ? 0.0046 : 0.0040, V(sx * (rc + tt + (L ? 0.0012 : 0.0006)), yc + lamH / 2 + 0.0008, zc - rc * 0.1 + (L ? 0.0 : 0.002)), 8));
-      gs.push(ell(L ? 0.0042 : 0.0038, L ? 0.0066 : 0.0046, L ? 0.0044 : 0.0038, V(sx * (rc + tt * 0.4), yc - lamH / 2 - 0.0012, zc - rc - tt * 0.5 + 0.001), 8));
-      // transverse process
-      const base = V(sx * (rc + tt * 0.6), yc + (T ? 0.002 : 0), zc - (Cv ? 0 : rc * 0.35));
-      const tip = Cv ? base.clone().add(V(sx * (id === 'C7' ? 0.020 : 0.0155), -0.0015, 0.003)) : T ? base.clone().add(V(sx * 0.025, 0.002, -0.0072)) : base.clone().add(V(sx * 0.030, -0.0015, -0.0042));
-      if (id !== 'C1') gs.push(staticSweep([base, lerpV(base, tip, 0.5), tip], t => T ? [0.0046 - 0.0006 * t, 0.0042 - 0.0006 * t] : L ? [0.0036 - 0.0014 * t, 0.0026 - 0.0008 * t] : [0.0034, 0.0030 - 0.0006 * t], V(0, 1, 0), 6, 8));
-      else gs.push(ell(0.0075, 0.0062, 0.0085, V(sx * 0.0178, yc, zc + 0.014), 10), staticSweep([V(sx * 0.0095, yc, zc - 0.002), V(sx * 0.024, yc, zc + 0.002), V(sx * 0.030, yc, zc + 0.002)], () => [0.0030, 0.0030], V(0, 1, 0), 6, 8));
-      if (T) gs.push(ell(0.0052, 0.0050, 0.0050, tip.clone().add(V(sx * 0.0008, 0, 0.0016)), 8),                                  // costal facet at the tip
-        ell(0.0034, 0.0042, 0.0034, V(sx * wx * 0.93, hd + hb * 0.86, -wz * 0.5), 8), ell(0.0030, 0.0036, 0.0030, V(sx * wx * 0.93, hd + hb * 0.12, -wz * 0.5), 8));   // demifacets
-      if (Cv && id !== 'C1') gs.push(ell(0.0030, 0.0036, 0.0066, V(sx * wx * 0.86, hd + hb * 0.97, -wz * 0.05), 8));            // uncinate processes
-    }
-    // spinous process
-    const back = V(0, yc, zc - rc - tt + 0.0006);
-    if (id === 'C1') gs.push(ell(0.0030, 0.0030, 0.0042, back.clone().add(V(0, 0, -0.0016)), 8));
-    else {
-      const ang = (L ? (n === 5 ? 4 : 9) : T ? TRUNK_SPANG[id] : id === 'C7' ? 20 : id === 'C2' ? 14 : 24) * DEG;
-      const len = L ? (n === 5 ? 0.024 : 0.029) : T ? 0.030 + 0.001 * Math.sin(Math.PI * (n - 1) / 11) * 4 : id === 'C7' ? 0.030 : id === 'C2' ? 0.020 : 0.015;
-      const dir = V(0, -Math.sin(ang), -Math.cos(ang));
-      const lat = L ? 0.0036 : T ? 0.0030 : id === 'C7' ? 0.0030 : 0.0026, hv = L ? 0.0104 : T ? 0.0050 : Cv ? 0.0040 : 0.005;
-      const sp = (off) => {
-        const a = back.clone().add(V(off, 0, 0)), b = a.clone().addScaledVector(dir, len * (off ? 0.8 : 1));
-        return staticSweep([a, lerpV(a, b, 0.5), b], t => [lat * (1 - 0.15 * t), hv * (L ? 1 - 0.1 * t : 1 - 0.35 * t)], V(1, 0, 0), 6, 8);
-      };
-      if (Cv && id !== 'C7' && id !== 'C2') gs.push(sp(-0.0034), sp(0.0034)); else gs.push(sp(0));
-      if (id === 'C2') gs.push(cyl(V(0, hd + hb, 0.002), V(0, hd + hb + 0.016, 0.003), 0.0055, 0.004, 10));
-    }
-    const vm = new THREE.Mesh(realBone(st.id) || merge(gs), matFor(st, 'bone'));
-    vm.userData.sid = st.id; vm.userData.region = region; pv.add(vm);
-    // disc: a lens (annulus bulging at the rim), as wide as the body
-    const dp = []; for (let j = 0; j <= 6; j++) { const u = j / 6; dp.push(new THREE.Vector2(j === 0 || j === 6 ? 0.0001 : 0.93 + 0.07 * Math.sin(Math.PI * u), 0.0003 + u * (hd - 0.0006))); }
-    const dg = new THREE.LatheGeometry(dp, 20); dg.scale(wx * 1.02, 1, wz * 1.02);
-    const disc = new THREE.Mesh(dg, matFor(st, 'disc'));
-    disc.userData.sid = st.id; disc.userData.region = region; pv.add(disc);
-    if (L || T) {
-      const sg = cyl(V(0, hd + 0.002, 0), V(0, hd + hb - 0.002, 0), 1, 1, 12); sg.scale(wx * 0.72, 1, wz * 0.72);
-      const sp = new THREE.Mesh(sg, matFor(st, 'spongy'));
-      sp.userData.sid = st.id; sp.userData.inner = true; sp.visible = false; st.innerMeshes.push(sp); pv.add(sp);
-    }
-  }
-}
+bone(pelvisF, 'sacrum', 'sacrum', BONES.sacrum, 'core', 'C');
+bone(pelvisF, 'coccyx', 'coccyx', BONES.coccyx, 'core', 'C');
+for (const { k } of SIDES) bone(pelvisF, `hipBone.${k}`, 'hipBone', BONES.hipBone, 'core', k);
+bone(FR.C.head, 'skull', 'skull', BONES.skull, 'head', 'C');
+bone(FR.C.head, 'mandible', 'mandible', BONES.mandible, 'head', 'C');
+for (const { k } of SIDES) for (let i = 1; i <= 12; i++) bone(FR.C.thorax, `rib${i}.${k}`, 'rib', {
+  name: `Rib ${i}`, latin: `Costa ${i}`, type: `Flat bone · ${i <= 7 ? 'true rib (vertebrosternal)' : i <= 10 ? 'false rib (vertebrochondral)' : 'floating rib (vertebral)'}`,
+  plain: i <= 7 ? 'A true rib: its own costal cartilage joins the sternum directly.' : i <= 10 ? 'A false rib: its cartilage joins the cartilage of the rib above instead of the sternum.' : 'A floating rib: it ends free in the muscles of the flank.',
+  landmarks: 'Head (joins two vertebral bodies), neck, tubercle (joins the transverse process), angle, shaft with the costal groove underneath for the intercostal vein, artery and nerve.',
+  joints: 'Costovertebral and costotransverse joints behind; costochondral junction in front.',
+  clinical: i === 1 ? 'Rib 1 is short, broad and flat; the subclavian artery and vein cross it. A cervical rib above it can squeeze them.' : 'Needles for draining the chest go just above a rib, to miss the vessels and nerve in the groove below it. Ribs 5–9 break most often.',
+  fact: 'Breathing in raises the upper ribs like a pump handle and the lower ribs like a bucket handle.',
+}, 'thorax', k, { label: `Rib ${i}` });
+bone(FR.C.thorax, 'sternum', 'sternum', BONES.sternum, 'thorax', 'C');
 
-// ── pelvis and lower-limb bones as distance fields (world metres, left side +x; the right side is the mirror image)
-// Built on the joint centres the rig already uses (hip H, knee K), so the mechanics are unchanged.
-function triSet(list) {   // precompute triangles [a, b, c] for sheetDist
-  return list.map(([a, b, c]) => {
-    const ba = b.clone().sub(a), cb = c.clone().sub(b), ac = a.clone().sub(c), n = ba.clone().cross(ac);
-    return { a, b, c, ba, cb, ac, n, nba: ba.clone().cross(n), ncb: cb.clone().cross(n), nac: ac.clone().cross(n), ba2: ba.lengthSq(), cb2: cb.lengthSq(), ac2: ac.lengthSq(), n2: n.lengthSq() };
-  });
-}
-function segD2(ux, uy, uz, px, py, pz, l2) { const h = Math.min(1, Math.max(0, (ux * px + uy * py + uz * pz) / l2)); return (ux * h - px) ** 2 + (uy * h - py) ** 2 + (uz * h - pz) ** 2; }
-function sheetDist(x, y, z, T) {   // unsigned distance to a set of triangles (Quilez)
-  let best = 1e9;
-  for (const t of T) {
-    const pax = x - t.a.x, pay = y - t.a.y, paz = z - t.a.z, pbx = x - t.b.x, pby = y - t.b.y, pbz = z - t.b.z, pcx = x - t.c.x, pcy = y - t.c.y, pcz = z - t.c.z;
-    const s1 = Math.sign(t.nba.x * pax + t.nba.y * pay + t.nba.z * paz), s2 = Math.sign(t.ncb.x * pbx + t.ncb.y * pby + t.ncb.z * pbz), s3 = Math.sign(t.nac.x * pcx + t.nac.y * pcy + t.nac.z * pcz);
-    let d;
-    if (s1 + s2 + s3 < 2) d = Math.min(segD2(t.ba.x, t.ba.y, t.ba.z, pax, pay, paz, t.ba2), segD2(t.cb.x, t.cb.y, t.cb.z, pbx, pby, pbz, t.cb2), segD2(t.ac.x, t.ac.y, t.ac.z, pcx, pcy, pcz, t.ac2));
-    else { const q = t.n.x * pax + t.n.y * pay + t.n.z * paz; d = q * q / t.n2; }
-    if (d < best) best = d;
-  }
-  return Math.sqrt(best);
-}
-function roundBox(x, y, z, cx, cy, cz, bx, by, bz, r) {
-  const qx = Math.abs(x - cx) - bx + r, qy = Math.abs(y - cy) - by + r, qz = Math.abs(z - cz) - bz + r;
-  return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r;
-}
-function tarsalGeo(c, r) {   // a small tarsal as a rounded block
-  const m = Math.min(...r) * 0.6, e = 0.003;
-  return headSurface((x, y, z) => roundBox(x, y, z, c.x, c.y, c.z, r[0], r[1], r[2], m), headAxis(c.x - r[0] - e, c.x + r[0] + e, 0.0011), headAxis(c.y - r[1] - e, c.y + r[1] + e, 0.0011), headAxis(c.z - r[2] - e, c.z + r[2] + e, 0.0011), { c, r, m });
-}
-function mirrorGeo(g) {   // left-side geometry to the right side
-  const m = g.clone(); m.scale(-1, 1, 1);
-  const ix = m.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; }
-  m.computeVertexNormals(); return m;
-}
-const LL_GEO = {};
-function llGeo(name, s) {
-  if (!LL_GEO[name]) LL_GEO[name] = LL_BUILD[name]();
-  return s > 0 ? LL_GEO[name].clone() : mirrorGeo(LL_GEO[name]);
-}
-// a function, so 2.0 can collect these meshing jobs at the top; the last headSurface argument names the closure variables the field reads
-const LL_BUILD = llBuilders();
-function llBuilders() { return {
-  hipBone() {
-    const H = V(0.085, 0.92, 0.01), cupN = V(0.8, -0.35, 0.45).normalize();
-    const crest = new THREE.CatmullRomCurve3([V(0.122, 1.02, 0.068), V(0.148, 1.052, 0.022), V(0.149, 1.064, -0.028), V(0.105, 1.056, -0.064), V(0.05, 1.03, -0.074)]);
-    const hub = V(0.097, 0.952, -0.004), cp = crest.getPoints(14), fan = [];
-    for (let i = 0; i < cp.length - 1; i++) fan.push([hub, cp[i], cp[i + 1]]);
-    fan.push([hub, cp[cp.length - 1], V(0.052, 0.992, -0.066)]);   // down the posterior border to the posterior inferior spine
-    fan.push([hub, V(0.1, 0.945, 0.04), cp[0]]);                     // and the anterior border down to the acetabulum
-    const T = triSet(fan), C = cp.flatMap(p => [p.x, p.y, p.z, 0.0068]), ac = H.clone().addScaledVector(cupN, -0.011);
-    const f = (x, y, z) => {
-      const dh = Math.hypot(x - hub.x, y - hub.y, z - hub.z);
-      let d = sheetDist(x, y, z, T) - (0.0035 + 0.009 * Math.max(0, 1 - dh / 0.06));          // ilium: thin in the fossa, thick by the acetabulum
-      d = headSmin(d, headChain(x, y, z, C), 0.008);                                            // iliac crest
-      d = headSmin(d, headEll(x, y, z, 0.122, 1.02, 0.066, 0.008, 0.008, 0.008), 0.006);       // anterior superior spine
-      d = headSmin(d, headChain(x, y, z, [0.122, 1.02, 0.066, 0.0055, 0.114, 0.996, 0.06, 0.0048, 0.112, 0.976, 0.058, 0.0065, 0.1, 0.945, 0.042, 0.01]), 0.008);   // anterior border, inferior spine
-      d = headSmin(d, headChain(x, y, z, [0.05, 1.03, -0.074, 0.008, 0.052, 0.992, -0.066, 0.009, 0.075, 0.96, -0.035, 0.011]), 0.01);   // posterior border, auricular part
-      d = headSmin(d, headEll(x, y, z, ac.x, ac.y, ac.z, 0.0345, 0.0345, 0.0345), 0.012);    // acetabulum
-      d = headSmin(d, headChain(x, y, z, [0.078, 0.925, 0.036, 0.0095, 0.05, 0.905, 0.058, 0.008, 0.024, 0.888, 0.07, 0.008]), 0.008);   // superior pubic ramus
-      d = headSmin(d, headEll(x, y, z, 0.017, 0.878, 0.071, 0.0085, 0.019, 0.011), 0.008);     // pubic body
-      d = headSmin(d, headChain(x, y, z, [0.018, 0.866, 0.066, 0.0062, 0.036, 0.858, 0.034, 0.0065, 0.058, 0.852, -0.022, 0.0075]), 0.008);   // inferior ramus
-      d = headSmin(d, headChain(x, y, z, [0.084, 0.91, -0.008, 0.0145, 0.064, 0.862, -0.036, 0.011]), 0.012);   // ischium
-      d = headSmin(d, headEll(x, y, z, 0.062, 0.856, -0.038, 0.012, 0.017, 0.012), 0.008);     // ischial tuberosity
-      d = headSmin(d, headCap(x, y, z, 0.072, 0.9, -0.03, 0.06, 0.896, -0.05, 0.005, 0.0025), 0.005);   // ischial spine
-      d = headSmax(d, -(Math.hypot(x - H.x, y - H.y, z - H.z) - 0.0262), 0.003);               // socket for the femoral head
-      return d;
-    };
-    return headSurface(f, headAxis(0.0, 0.17, 0.0025), headAxis(0.83, 1.08, 0.0025), headAxis(-0.095, 0.095, 0.0025), { hub, T, C, ac, H });
-  },
-  sacrum() {
-    const rows = [0, 1, 2, 3, 4].map(k => ({ y: 1.0 - k * 0.018, z: -0.056 - k * 0.007 - 0.0016 * k * k, w: 0.05 - k * 0.0085 }));
-    const tris = [];
-    for (let k = 0; k < 4; k++) {
-      const a = rows[k], b = rows[k + 1];
-      const A0 = V(-a.w, a.y, a.z - 0.006), A1 = V(0, a.y, a.z), A2 = V(a.w, a.y, a.z - 0.006), B0 = V(-b.w, b.y, b.z - 0.004), B1 = V(0, b.y, b.z), B2 = V(b.w, b.y, b.z - 0.004);
-      tris.push([A0, A1, B1], [A0, B1, B0], [A1, A2, B2], [A1, B2, B1]);
-    }
-    const T = triSet(tris);
-    const f = (x, y, z) => {
-      const ax = Math.abs(x), u = clamp((1.0 - y) / 0.072, 0, 1);
-      let d = sheetDist(x, y, z, T) - (0.0145 - 0.009 * u);
-      d = headSmin(d, headEll(ax, y, z, 0, 1.006, -0.05, 0.026, 0.009, 0.018), 0.008);          // S1 body, promontory
-      d = headSmin(d, headEll(ax, y, z, 0.046, 1.0, -0.062, 0.02, 0.014, 0.017), 0.012);        // alae, auricular surfaces
-      d = headSmin(d, headChain(ax, y, z, [0, 1.004, -0.078, 0.0045, 0, 0.94, -0.1, 0.0035]), 0.004);   // median sacral crest
-      for (let k = 0; k < 4; k++) {   // anterior sacral foramina
-        const yk = 0.991 - k * 0.018, zk = -0.06 - k * 0.0075 - 0.0016 * (k + 0.5) ** 2, xk = 0.017 - k * 0.0012, rk = 0.0038 - k * 0.0004;
-        d = headSmax(d, -headCap(ax, y, z, xk, yk, zk - 0.03, xk, yk, zk + 0.03, rk, rk), 0.002);
-      }
-      return d;
-    };
-    return headSurface(f, headAxis(-0.075, 0.075, 0.0022), headAxis(0.9, 1.022, 0.0022), headAxis(-0.13, -0.025, 0.0022), { T });
-  },
-  femur() {
-    const f = (x, y, z) => {
-      let d = headEll(x, y, z, 0.085, 0.92, 0.01, 0.0235, 0.0235, 0.0235);                       // head
-      d = headSmin(d, headCap(x, y, z, 0.093, 0.915, 0.008, 0.124, 0.893, 0.0, 0.0148, 0.0175), 0.008);   // neck
-      d = headSmin(d, headEll(x, y, z, 0.137, 0.902, -0.008, 0.0155, 0.024, 0.02), 0.012);      // greater trochanter
-      d = headSmin(d, headCap(x, y, z, 0.133, 0.893, -0.019, 0.104, 0.852, -0.017, 0.0068, 0.0068), 0.008);   // intertrochanteric crest
-      d = headSmin(d, headEll(x, y, z, 0.101, 0.852, -0.016, 0.0085, 0.0095, 0.0085), 0.007);   // lesser trochanter
-      d = headSmin(d, headChain(x, y, z, [0.128, 0.885, 0.0, 0.0172, 0.118, 0.8, 0.005, 0.0146, 0.108, 0.7, 0.007, 0.0136, 0.1, 0.62, 0.003, 0.0145, 0.094, 0.565, -0.003, 0.019]), 0.012);   // shaft, bowed forwards
-      d = headSmin(d, headCap(x, y, z, 0.117, 0.8, -0.011, 0.1, 0.61, -0.012, 0.0045, 0.0045), 0.006);   // linea aspera
-      d = headSmin(d, headEll(x, y, z, 0.09, 0.525, -0.003, 0.036, 0.03, 0.025), 0.016);        // metaphysis
-      d = headSmin(d, headEll(x, y, z, 0.068, 0.5, -0.008, 0.0205, 0.024, 0.027), 0.01);         // medial condyle
-      d = headSmin(d, headEll(x, y, z, 0.112, 0.501, -0.008, 0.0195, 0.023, 0.026), 0.01);       // lateral condyle
-      d = headSmin(d, headEll(x, y, z, 0.058, 0.512, -0.004, 0.008, 0.009, 0.009), 0.006);       // epicondyles
-      d = headSmin(d, headEll(x, y, z, 0.122, 0.512, -0.004, 0.007, 0.008, 0.008), 0.006);
-      d = headSmax(d, -headCap(x, y, z, 0.09, 0.545, 0.034, 0.09, 0.49, 0.02, 0.0085, 0.0085), 0.006);    // patellar groove
-      d = headSmax(d, -headCap(x, y, z, 0.09, 0.482, -0.04, 0.09, 0.498, 0.002, 0.0085, 0.009), 0.004);   // intercondylar notch
-      return d;
-    };
-    return headSurface(f, headAxis(0.035, 0.165, 0.0025), headAxis(0.465, 0.95, 0.0025), headAxis(-0.05, 0.05, 0.0025));
-  },
-  talus() {
-    const f = (x, y, z) => {
-      let d = roundBox(x, y, z, 0.08, 0.069, 0.0, 0.0145, 0.012, 0.018, 0.007);              // body
-      d = headSmin(d, headEll(x, y, z, 0.08, 0.074, 0.0, 0.0135, 0.0095, 0.019), 0.006);       // trochlea, domed under the tibia
-      d = headSmin(d, headCap(x, y, z, 0.079, 0.064, 0.012, 0.076, 0.06, 0.029, 0.0085, 0.0085), 0.006);   // neck
-      d = headSmin(d, headEll(x, y, z, 0.075, 0.058, 0.034, 0.0115, 0.0098, 0.0088), 0.005);   // head
-      return d;
-    };
-    return headSurface(f, headAxis(0.055, 0.105, 0.0015), headAxis(0.04, 0.09, 0.0015), headAxis(-0.025, 0.05, 0.0015));
-  },
-  calcaneus() {
-    const f = (x, y, z) => {
-      let d = roundBox(x, y, z, 0.083, 0.039, -0.022, 0.0135, 0.0155, 0.034, 0.008);         // body
-      d = headSmin(d, headEll(x, y, z, 0.083, 0.034, -0.057, 0.0155, 0.02, 0.013), 0.01);       // tuber (heel)
-      d = headSmin(d, headCap(x, y, z, 0.072, 0.05, -0.014, 0.062, 0.05, -0.006, 0.0055, 0.005), 0.006);   // sustentaculum tali
-      d = headSmin(d, headEll(x, y, z, 0.091, 0.036, 0.012, 0.011, 0.011, 0.01), 0.008);       // anterior process
-      return d;
-    };
-    return headSurface(f, headAxis(0.055, 0.112, 0.0016), headAxis(0.008, 0.07, 0.0016), headAxis(-0.08, 0.03, 0.0016));
-  },
-  tibia() {
-    const f = (x, y, z) => {
-      let d = headEll(x, y, z, 0.09, 0.463, -0.003, 0.04, 0.013, 0.028);                       // plateau
-      d = headSmin(d, headEll(x, y, z, 0.071, 0.466, -0.002, 0.022, 0.012, 0.025), 0.008);       // medial condyle
-      d = headSmin(d, headEll(x, y, z, 0.11, 0.464, -0.005, 0.02, 0.012, 0.022), 0.008);         // lateral condyle
-      d = headSmax(d, y - 0.476, 0.004);                                                          // flat top
-      d = headSmax(d, -headEll(x, y, z, 0.071, 0.503, -0.002, 0.03, 0.028, 0.03), 0.003);        // shallow condylar facets
-      d = headSmax(d, -headEll(x, y, z, 0.11, 0.503, -0.004, 0.028, 0.028, 0.028), 0.003);
-      d = headSmin(d, headEll(x, y, z, 0.09, 0.478, -0.003, 0.004, 0.006, 0.008), 0.003);        // intercondylar eminence
-      d = headSmin(d, headEll(x, y, z, 0.092, 0.43, 0.026, 0.009, 0.014, 0.007), 0.008);         // tuberosity
-      d = headSmin(d, headChain(x, y, z, [0.09, 0.445, -0.003, 0.022, 0.088, 0.39, 0.0, 0.0165, 0.085, 0.3, 0.002, 0.0132, 0.082, 0.18, 0.0, 0.0124, 0.08, 0.115, -0.004, 0.0155]), 0.02);    // shaft
-      d = headSmin(d, headCap(x, y, z, 0.092, 0.41, 0.017, 0.085, 0.15, 0.011, 0.005, 0.0045), 0.007);   // anterior border
-      d = headSmin(d, headEll(x, y, z, 0.079, 0.094, -0.005, 0.023, 0.014, 0.021), 0.012);      // distal end
-      d = headSmin(d, headEll(x, y, z, 0.062, 0.076, -0.003, 0.007, 0.014, 0.009), 0.006);       // medial malleolus
-      return d;
-    };
-    return headSurface(f, headAxis(0.04, 0.14, 0.0025), headAxis(0.055, 0.49, 0.0025), headAxis(-0.04, 0.05, 0.0025));
-  },
-}; }
-
-// sacrum, coccyx, hip bones
-{
-  const st = boneStruct('sacrum', 'sacrum', BONES.sacrum, 'core', 'C');
-  attachMesh(pelvisF, llGeo('sacrum', 1), st, 'bone');
-  const cc = boneStruct('coccyx', 'coccyx', BONES.coccyx, 'core', 'C');
-  const cg = []; for (let k = 0; k < 4; k++) cg.push(ell(0.0065 - k * 0.001, 0.005, 0.0055 - k * 0.0007, V(0, 0.912 - k * 0.009, -0.092 + k * 0.004), 10));
-  attachMesh(pelvisF, merge(cg), cc, 'bone');
-  for (const sd of SIDES) {
-    const s = sd.s, H = POINTS[sd.k].H;
-    const hb = boneStruct(`hipBone.${sd.k}`, 'hipBone', BONES.hipBone, 'core', sd.k);
-    attachMesh(pelvisF, llGeo('hipBone', s), hb, 'bone');
-  }
-}
-
-// skull, mandible
-// The head is built from signed-distance fields (smooth unions of landmark-placed solids) turned into meshes by
-// surface nets, so the cranium, orbits, nasal aperture, cheekbones and jaw blend like real bone instead of egg shapes.
-// Landmarks are metres relative to the atlanto-occipital centre AO (+x patient's left, +y up, +z anterior; fields use |x|).
-// Sources: ANSUR II / Gordon 1988 (head length 195-197, breadth 152, bizygomatic 143, bitragion 145, nose 50 x 35, ear 62 mm),
-// Howells / Martin craniometry (GOL 185, XCB 140, BBH 135, ba-n 100, n-pr 70, bigonial 100, bicondylar 122, ramus 62 mm).
-function headSmin(a, b, k) { const h = Math.max(k - Math.abs(a - b), 0) / k; return Math.min(a, b) - h * h * k * 0.25; }
-function headSmax(a, b, k) { return -headSmin(-a, -b, k); }
-function headEll(x, y, z, cx, cy, cz, rx, ry, rz) {
-  const px = (x - cx) / rx, py = (y - cy) / ry, pz = (z - cz) / rz;
-  const k0 = Math.sqrt(px * px + py * py + pz * pz), qx = px / rx, qy = py / ry, qz = pz / rz, k1 = Math.sqrt(qx * qx + qy * qy + qz * qz);
-  return k1 < 1e-9 ? -Math.min(rx, ry, rz) : k0 * (k0 - 1) / k1;
-}
-// tapered capsule from a to b (radius ra to rb)
-function headCap(x, y, z, ax, ay, az, bx, by, bz, ra, rb) {
-  const px = x - ax, py = y - ay, pz = z - az, dx = bx - ax, dy = by - ay, dz = bz - az;
-  const h = Math.min(1, Math.max(0, (px * dx + py * dy + pz * dz) / (dx * dx + dy * dy + dz * dz)));
-  const ex = px - dx * h, ey = py - dy * h, ez = pz - dz * h;
-  return Math.sqrt(ex * ex + ey * ey + ez * ez) - (ra + (rb - ra) * h);
-}
-// polyline of capsules, c = [x, y, z, r, x, y, z, r, ...]; sx, sy, sz squash the section (flat bars); k blends the segments
-function headChain(x, y, z, c, sx = 1, sy = 1, sz = 1, k = 0) {
-  let d = 1e9;
-  for (let i = 0; i + 7 < c.length; i += 4) {
-    const t = headCap(x * sx, y * sy, z * sz, c[i] * sx, c[i + 1] * sy, c[i + 2] * sz, c[i + 4] * sx, c[i + 5] * sy, c[i + 6] * sz, c[i + 3], c[i + 7]);
-    d = k > 0 ? headSmin(d, t, k) : Math.min(d, t);
-  }
-  return d;
-}
-function headPoly(py, pz, P) {   // 2D polygon distance, P = [z0, y0, z1, y1, ...]
-  let d = (py - P[1]) * (py - P[1]) + (pz - P[0]) * (pz - P[0]), s = 1;
-  for (let i = 0, j = P.length - 2; i < P.length; j = i, i += 2) {
-    const ez = P[j] - P[i], ey = P[j + 1] - P[i + 1], wz = pz - P[i], wy = py - P[i + 1];
-    const h = Math.min(1, Math.max(0, (wz * ez + wy * ey) / (ez * ez + ey * ey))), bz = wz - ez * h, by = wy - ey * h;
-    d = Math.min(d, bz * bz + by * by);
-    const c1 = pz >= P[i], c2 = pz < P[j], c3 = ez * wy > ey * wz;
-    if ((c1 && c2 && c3) || (!c1 && !c2 && !c3)) s = -s;
-  }
-  return s * Math.sqrt(d);
-}
-function headAxis(lo, hi, st) { const n = Math.max(2, Math.round((hi - lo) / st)), a = []; for (let i = 0; i <= n; i++) a.push(lo + (hi - lo) * i / n); return a; }
-// surface nets on a rectilinear grid: one vertex per cell the surface crosses, pulled onto the field, normals from its gradient.
-// Plain JS (no THREE, no outside state) so 2.0 can run it in a worker: returns positions P and triangle indices I.
-
-// ── skull: neurocranium + face (fields in AO-local metres)
-function headSkullField(x, y, z) {
-  const ax = Math.abs(x);
-  const yy = y - 0.075 * z, fw = 1 - 0.17 * smooth(-0.02, 0.085, z);
-  let d = headEll(ax / fw, yy, z, 0, 0.098, -0.012, 0.0695, 0.075, 0.092);                 // vault: XCB 140, GOL 185
-  d = headSmin(d, headEll(ax, y, z, 0, 0.082, 0.022, 0.044, 0.05, 0.066), 0.014);          // frontal squama
-  const base = Math.max(0.004 - y, (0.004 + 0.55 * (z - 0.004) - y) / 1.141, (0.004 + 0.8 * (-0.029 - z) - y) / 1.281, (-0.006 + 0.5 * ax - y) / 1.118);
-  d = headSmax(d, base, 0.006);                                                              // flat-ish cranial base, rising to the sides and front
-  d = headSmin(d, headEll(ax, y, z, 0.038, 0.046, -0.012, 0.027, 0.021, 0.033), 0.01);     // temporal bone (petrous + mastoid body)
-  // brow ridges, glabella
-  d = headSmin(d, headChain(ax, y, z, [0.008, 0.0895, 0.0845, 0.0075, 0.03, 0.0925, 0.0825, 0.0065, 0.05, 0.0835, 0.0685, 0.0055]), 0.008);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.089, 0.081, 0.011, 0.0085, 0.0065), 0.006);
-  // lateral orbital rim -> cheekbone, infraorbital rim, maxilla
-  d = headSmin(d, headChain(ax, y, z, [0.05, 0.082, 0.066, 0.0055, 0.0485, 0.06, 0.07, 0.0065, 0.044, 0.046, 0.071, 0.009]), 0.008);
-  d = headSmin(d, headEll(ax, y, z, 0.041, 0.046, 0.06, 0.0165, 0.0145, 0.018), 0.008);
-  d = headSmin(d, headChain(ax, y, z, [0.046, 0.05, 0.073, 0.0048, 0.033, 0.0495, 0.0785, 0.005, 0.018, 0.052, 0.079, 0.0062]), 0.006);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.032, 0.048, 0.036, 0.026, 0.03), 0.01);           // maxilla body, flat-faced with a shallow canine fossa
-  d = headSmin(d, headEll(ax, y, z, 0.027, 0.02, 0.02, 0.011, 0.016, 0.014), 0.008);      // maxillary tuberosity / infratemporal
-  d = headSmin(d, headChain(ax, y, z, [0.022, 0.032, 0.022, 0.005, 0.0235, 0.004, 0.012, 0.0045]), 0.006);    // pterygoid plate
-  d = headSmin(d, headChain(ax, y, z, [0.0125, 0.052, 0.079, 0.0062, 0.0115, 0.0765, 0.0815, 0.0062]), 0.006);  // frontal process of maxilla
-  d = headSmin(d, headChain(ax, y, z, [0, 0.0765, 0.0825, 0.0062, 0, 0.0635, 0.0915, 0.0056], 0.55, 1, 1), 0.006);  // nasal bones: end above the aperture, so it does not cut them to a feather edge
-  d = headSmin(d, headEll(ax, y, z, 0, 0.026, 0.0835, 0.0045, 0.0045, 0.0045), 0.004);    // anterior nasal spine
-  // alveolar process of the maxilla (follows the upper tooth arch in 2.7, wide enough at the back to sheathe the molar necks), hard palate
-  d = headSmin(d, headChain(ax, y, z, [0, 0.021, 0.0815, 0.0072, 0.0115, 0.021, 0.0745, 0.0072, 0.021, 0.021, 0.06, 0.0074, 0.0262, 0.0204, 0.044, 0.0081, 0.0283, 0.0204, 0.024, 0.0081], 1, 0.55, 1), 0.004);
-  d = headSmin(d, headEll(ax, y, z, 0, 0.011, 0.055, 0.026, 0.0055, 0.032), 0.007);
-  // zygomatic arch (flat bar), mastoid process, styloid
-  d = headSmin(d, headChain(ax, y, z, [0.05, 0.05, 0.068, 0.0045, 0.0655, 0.054, 0.046, 0.0045, 0.0675, 0.0545, 0.025, 0.0045, 0.064, 0.049, 0.004, 0.0045], 1, 0.62, 1), 0.004);
-  d = headSmin(d, headChain(ax, y, z, [0.047, 0.036, -0.014, 0.0105, 0.0465, 0.004, -0.009, 0.0055]), 0.008);
-  d = headSmin(d, headChain(ax, y, z, [0.034, 0.024, 0.002, 0.0028, 0.033, -0.01, 0.011, 0.0016]), 0.003);
-  // occipital: external protuberance, condyles
-  d = headSmin(d, headEll(ax, y, z, 0, 0.058, -0.098, 0.008, 0.005, 0.004), 0.006);
-  d = headSmin(d, headEll(ax, y, z, 0.0108, 0.0, 0.0, 0.0065, 0.0045, 0.0105), 0.004);
-  // cavities: orbit (tapered cone, axis 23 deg medial-posterior), piriform aperture, foramen magnum, ear canal
-  const dx = ax - 0.0325, dz = z - 0.081, w = -0.39 * dx - 0.92 * dz, u = 0.92 * dx - 0.39 * dz, v = y - 0.067;
-  const s = 1 - 0.62 * smooth(0, 0.048, w), e = (Math.sqrt((u / 0.0205) ** 2 + (v / 0.0165) ** 2) / s - 1) * 0.0165 * s;
-  const eo = e - 0.0056;   // the wall is an even ~5.5 mm, two grid cells: one that tapered with the cone fell below the grid at the apex and tore
-  d = headSmin(d, Math.max(eo, w - 0.046, -0.003 - w), 0.007);                              // orbital walls: a closed socket, so the orbit reads deep
-  d = headSmax(d, -Math.max(e, w - 0.04), 0.0035);
-  const hw = 0.0115 - 0.0065 * smooth(0.034, 0.056, y), pk = Math.hypot(ax / hw, (y - 0.0425) / 0.0165);
-  const pe = pk * (pk - 1) / Math.max(1e-6, Math.hypot(ax / hw / hw, (y - 0.0425) / 0.0165 / 0.0165));   // true-ish distance, so the rim rounds evenly all the way up
-  d = headSmax(d, -Math.max(pe, 0.052 - z), 0.004);
-  const fm = Math.sqrt((ax / 0.0125) ** 2 + ((z + 0.0135) / 0.0155) ** 2) - 1;
-  d = headSmax(d, -Math.max(fm * 0.012, y - 0.02), 0.002);
-  d = headSmax(d, -headCap(ax, y, z, 0.0725, 0.05, -0.004, 0.05, 0.0505, -0.003, 0.0042, 0.0042), 0.0015);
-  return d;
-}
-
-// ── head skin: soft tissue over the skull, with the features that read as a face (fields in AO-local metres)
-
-function headMandibleField(x, y, z) {
-  const ax = Math.abs(x);
-  let d = sheetDist(ax, y, z, MAND_BODY) - 0.0042;                                             // body
-  d = headSmin(d, headChain(ax, y, z, MAND_LC), 0.005);                                        // rounded lower border
-  d = headSmin(d, headChain(ax, y, z, MAND_UC), 0.004);                                        // alveolar ridge
-  d = headSmin(d, headEll(ax, y, z, 0, -0.022, 0.074, 0.017, 0.013, 0.0085), 0.006);          // symphysis
-  d = headSmin(d, headEll(ax, y, z, 0, -0.0285, 0.0805, 0.013, 0.0075, 0.006), 0.005);        // mental protuberance (chin)
-  d = headSmin(d, headEll(ax, y, z, 0.0125, -0.032, 0.0785, 0.0055, 0.004, 0.0045), 0.003);   // mental tubercles
-  // ramus: a plate with fully rounded borders between the gonial angle, condyle and coronoid process; leans outward toward the condyle
-  const xp = 0.0495 + 0.0045 * Math.min(1, Math.max(0, (y + 0.01) / 0.05));
-  const w1 = headPoly(y, z, [-0.017, -0.0165, -0.0135, 0.008, -0.0045, 0.03, 0.002, 0.0385, 0.014, 0.0385, 0.0185, 0.0285, 0.0235, 0.0305, 0.0328, 0.045, 0.0285, 0.026, 0.026, 0.004, 0.024, -0.0125]);
-  const w2 = Math.abs(ax - xp) - 0.0006;
-  d = headSmin(d, Math.min(Math.max(w1, w2), 0) + Math.sqrt(Math.max(w1, 0) ** 2 + Math.max(w2, 0) ** 2) - 0.0036, 0.006);
-  d = headSmin(d, headEll(ax, y, z, 0.0555, 0.0415, 0.0085, 0.0115, 0.0052, 0.0058), 0.004);  // condylar head
-  return d;
-}
-
-{
-  const st = boneStruct('skull', 'skull', BONES.skull, 'head', 'C');
-  const hF = FR.C.head, P0 = AO;
-  const sk = headSurface(headSkullField, headAxis(-0.085, 0.085, 0.0026), headAxis(-0.012, 0.18, 0.0026), headAxis(-0.112, 0.1, 0.0026));
-  attachMesh(hF, sk.translate(P0.x, P0.y, P0.z), st, 'bone');
-  const md = boneStruct('mandible', 'mandible', BONES.mandible, 'head', 'C');
-  const mg = headSurface(headMandibleField, headAxis(-0.07, 0.07, 0.0022), headAxis(-0.045, 0.055, 0.0022), headAxis(-0.03, 0.095, 0.0022), { MAND_BODY, MAND_LC, MAND_UC });
-  attachMesh(hF, mg.translate(P0.x, P0.y, P0.z), md, 'bone');
-  // teeth: 7 a side per arch, spaced by crown width (incisors to molars, mm) along the alveolar curves
-  const W = [8.5, 6.5, 7.5, 7, 6.5, 10, 9], tot = W.reduce((x, y) => x + y), teeth = [], lteeth = [];
-  // crown shapes: a squared-off sphere (superellipsoid), x along the arch, z labial-lingual; incisors thin to a blade at the
-  // biting edge, canines taper to a point, premolars and molars are blocky with a dished occlusal table
-  const tooth = (k, hw, hh, up) => {
-    const g = new THREE.SphereGeometry(1, 14, 10), a = g.attributes.position, sp = (v, e) => Math.sign(v) * Math.abs(v) ** e;
-    const e = [0.5, 0.5, 0.7, 0.55, 0.55, 0.42, 0.42][k], ht = [0.0036, 0.0033, 0.0042, 0.0046, 0.0046, 0.0054, 0.0052][k];
-    for (let i = 0; i < a.count; i++) {
-      let x = sp(a.getX(i), e), y = sp(a.getY(i), e), z = sp(a.getZ(i), e);
-      const tip = Math.max(0, -y * up);   // 0 at the neck, 1 at the biting edge
-      if (k < 2) z *= 1 - 0.62 * tip; else if (k === 2) { x *= 1 - 0.5 * tip * tip; z *= 1 - 0.25 * tip; } else y += up * 0.12 * tip * (1 - Math.abs(x)) * (1 - Math.abs(z));
-      a.setXYZ(i, x * hw, y * hh, z * ht);
-    }
-    g.computeVertexNormals(); return g;
-  };
-  const arch = (pts, y, out, s) => {
-    // one curve through both halves, walked outward from its middle: the central incisors touch at the midline and the sides mirror
-    const c = new THREE.CatmullRomCurve3([...pts.slice(1).reverse().map(([x, z]) => V(-x, y, z)), ...pts.map(([x, z]) => V(x, y, z))]), fit = c.getLength() / (2 * tot / 1000);
-    for (const sg of [1, -1]) {
-      let acc = 0;
-      W.forEach((w, k) => {
-        const t = 0.5 + sg * (acc + w / 2) / tot / 2, p = c.getPointAt(t), tg = c.getTangentAt(t), r = w / 2000 * fit * 0.98; acc += w;
-        const g = tooth(k, r, 0.0064 * s, s > 0.97 ? 1 : -1);
-        g.rotateY(Math.atan2(-tg.z, tg.x)); g.translate(P0.x + p.x, P0.y + p.y, P0.z + p.z); out.push(g);
-      });
-    }
-  };
-  arch([[0, 0.079], [0.012, 0.0745], [0.021, 0.061], [0.026, 0.044], [0.028, 0.025]], 0.0082, teeth, 1);
-  arch([[0, 0.0735], [0.013, 0.069], [0.0235, 0.056], [0.0295, 0.04], [0.032, 0.022]], -0.0042, lteeth, 0.95);
-  attachMesh(hF, merge(teeth), st, 'tooth');
-  attachMesh(hF, merge(lteeth), md, 'tooth');
-}
-
-// rib cage, sternum
-// Rib model (adult male, ~1.77 m). Plan outline of each rib ring = ellipse (half-width W, centre z0, depth bp behind / ba in front),
-// reached from the vertebra through a neck and a tubercle at the transverse process, with the angle ~6 cm off the midline.
-// Heights: the rib slopes down to the costochondral junction (yE), the cartilage then climbs to the sternum (yS).
-// References: rib 10/11/12 lengths 19.5/16.5/9.9 cm (PMC10653596); costal cartilage 2-11 cm; sternum 5.1 + 10.2 cm + xiphoid 2.5 cm
-// (Folia Morphol. multislice study; CT study of 40 men); sternal angle T4/5, xiphisternal joint T9, xiphoid tip T10; infrasternal angle ~70 deg.
-const RIB_W   = [0.050, 0.076, 0.098, 0.113, 0.123, 0.129, 0.132, 0.132, 0.129, 0.123, 0.112, 0.092];     // lateral half-width (m)
-const RIB_Z0  = [-0.012, -0.015, -0.015, -0.012, -0.010, -0.008, -0.008, -0.009, -0.013, -0.022, -0.040, -0.058];   // plan centre z (world)
-const RIB_XA  = [0.034, 0.044, 0.053, 0.059, 0.063, 0.066, 0.067, 0.066, 0.064, 0.058, 0.046, 0.040];    // x of the angle
-const RIB_DZA = [0.040, 0.041, 0.042, 0.043, 0.044, 0.045, 0.046, 0.046, 0.045, 0.043, 0.040, 0.036];    // angle: behind the body centre
-const RIB_YE  = [1.412, 1.386, 1.358, 1.327, 1.293, 1.257, 1.229, 1.199, 1.170, 1.145, 1.168, 1.180];    // y at the costochondral junction
-const RIB_YS  = [1.412, 1.382, 1.353, 1.328, 1.306, 1.293, 1.283];                                       // y where cartilage 1-7 meets the sternum
-const RIB_CART = [0.022, 0.030, 0.050, 0.066, 0.082, 0.098, 0.110, 0.070, 0.050, 0.035, 0.014, 0.010];    // costal cartilage length (m)
-const RIB_RX  = [0.0040, 0.0052, 0.0060, 0.0064, 0.0066, 0.0067, 0.0067, 0.0066, 0.0064, 0.0060, 0.0050, 0.0040];   // shaft half-height
-const RIB_RZ  = [0.0085, 0.0070, 0.0050, 0.0038, 0.0032, 0.0030, 0.0029, 0.0029, 0.0029, 0.0028, 0.0026, 0.0026];   // shaft half-thickness
-const STERNUM_PTS = {};
-const STERNUM = { notch: [1.432, 0.046], angle: [1.382, 0.064], xiph: [1.283, 0.090], tip: [1.256, 0.092] };   // [y, z] of the sternum midline
-const trunkSternumZ = y => {      // midline z of the sternum at height y
-  const S = STERNUM;
-  if (y >= S.angle[0]) return S.angle[1] + (S.notch[1] - S.angle[1]) * clamp((y - S.angle[0]) / (S.notch[0] - S.angle[0]), 0, 1.2);
-  return S.angle[1] + (S.xiph[1] - S.angle[1]) * clamp((S.angle[0] - y) / (S.angle[0] - S.xiph[0]), 0, 1.3);
-};
-// the plan path (head -> neck -> tubercle -> angle -> ellipse) of rib i (1-12) on the +x side, as [x, z] points with the arc length
-function trunkRibPlan(i, vc, rbv) {
-  const k = i - 1, W = RIB_W[k], z0 = RIB_Z0[k], xa = RIB_XA[k], za = vc.z - RIB_DZA[k];
-  const pts = [[rbv * 0.72 + 0.004, vc.z - rbv * 0.5], [0.0245 + 0.0015 * (i > 2), vc.z - 0.028], [0.031 + 0.0015 * (i > 2), vc.z - 0.0385]];
-  const phA = -Math.acos(clamp(xa / W, 0, 0.98)), bp = (z0 - za) / -Math.sin(phA);
-  const front = i <= 7 ? trunkSternumZ(RIB_YS[k]) : [0, 0, 0, 0, 0, 0, 0, 0.080, 0.074, 0.066, 0.048, 0.0][k];
-  const sx = 0.0125 + 0.0012 * Math.min(i, 5), ba = (front - z0) / Math.sqrt(1 - Math.min(0.9, (sx / W) ** 2));
-  for (let d = Math.round(phA / DEG) + 3; d <= 90; d += 3) {
-    const ph = d * DEG;
-    pts.push([W * Math.cos(ph), z0 + (ph < 0 ? bp : ba) * Math.sin(ph)]);
-  }
-  pts[pts.length - 1][0] = Math.min(pts[pts.length - 1][0], sx);
-  const cum = [0]; for (let j = 1; j < pts.length; j++) cum.push(cum[j - 1] + Math.hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]));
-  return { pts, cum, total: cum[cum.length - 1], ba, bp, W, z0 };
-}
-{
-  const thorax = FR.C.thorax;
-  const ribEnds = {}, cartPts = {};
-  for (const sd of SIDES) {
-    const s = sd.s;
-    for (let i = 1; i <= 12; i++) {
-      const k = i - 1, v = VERT['T' + i], vc = v.center, yh = vc.y + (i === 1 ? 0.006 : 0.004);
-      const plan = trunkRibPlan(i, vc, v.rb), { pts: pp, cum, total } = plan;
-      const cartLen = RIB_CART[k], sCut = i <= 7 ? total - cartLen : [0.268, 0.238, 0.200, 0.168, 0.100][i - 8];   // where the bone ends along the plan path
-      // y along the path: neck and tubercle level, then down to the costochondral junction, then the cartilage up to the sternum
-      const yE = RIB_YE[k], yS = i <= 7 ? RIB_YS[k] : yE + 0.012, nTub = 2, sTub = cum[nTub];
-      const yAt = d => {
-        if (d <= sTub) return yh - 0.004 * (d / sTub);
-        const yt = yh - 0.004;
-        if (d <= sCut) return yt - (yt - yE) * Math.pow((d - sTub) / (sCut - sTub), 1.12);
-        const u = clamp((d - sCut) / Math.max(total - sCut, 1e-4), 0, 1); return yE + (yS - yE) * u * u * (3 - 2 * u);
-      };
-      const at = d => {   // point on the plan path at arc length d
-        let j = 1; while (j < pp.length - 1 && cum[j] < d) j++;
-        const f = clamp((d - cum[j - 1]) / (cum[j] - cum[j - 1]), 0, 1);
-        return V(s * (pp[j - 1][0] + (pp[j][0] - pp[j - 1][0]) * f), yAt(d), pp[j - 1][1] + (pp[j][1] - pp[j - 1][1]) * f);
-      };
-      const bone = [], NB = 34; for (let j = 0; j <= NB; j++) bone.push(at(sCut * j / NB));
-      const E = bone[bone.length - 1], H = bone[0], Tub = at(sTub);
-      const kind = i <= 7 ? 'true rib (vertebrosternal)' : i <= 10 ? 'false rib (vertebrochondral)' : 'floating rib (vertebral)';
-      const info = {
-        name: `Rib ${i}`, latin: `Costa ${i}`, type: `Flat bone · ${kind}`,
-        plain: i <= 7 ? 'A true rib: its own costal cartilage joins the sternum directly.' : i <= 10 ? 'A false rib: its cartilage joins the cartilage of the rib above instead of the sternum.' : 'A floating rib: it ends free in the muscles of the flank.',
-        landmarks: 'Head (joins two vertebral bodies), neck, tubercle (joins the transverse process), angle, shaft with the costal groove underneath for the intercostal vein, artery and nerve.',
-        joints: 'Costovertebral and costotransverse joints behind; costochondral junction in front.',
-        clinical: i === 1 ? 'Rib 1 is short, broad and flat; the subclavian artery and vein cross it. A cervical rib above it can squeeze them.' : 'Needles for draining the chest go just above a rib, to miss the vessels and nerve in the groove below it. Ribs 5–9 break most often.',
-        fact: 'Breathing in raises the upper ribs like a pump handle and the lower ribs like a bucket handle.',
-      };
-      const st = boneStruct(`rib${i}.${sd.k}`, 'rib', info, 'thorax', sd.k, { label: `Rib ${i}` });
-      const rx = RIB_RX[k], rz = RIB_RZ[k];
-      const prof = (t, d) => {
-        const shaft = smooth(0.026, 0.07, d), front = smooth(sCut - 0.05, sCut, d), head = 1 - smooth(0.0, 0.006, d);
-        return [0.0036 + (rx - 0.0036) * shaft + 0.0007 * front + 0.0014 * head, 0.0032 + (rz - 0.0032) * shaft + 0.0006 * front + 0.0022 * head];
-      };
-      attachMesh(thorax, merge([
-        staticSweep(bone, prof, V(0, 1, 0), 64, 10),
-        ell(0.0052, 0.0058, 0.0046, H.clone().add(V(-s * 0.001, 0.0005, 0.0015)), 10),
-        ell(0.0046, 0.0044, 0.0042, Tub.clone().add(V(0, 0.0005, -0.0028)), 10),
-        ell(rz + 0.0012, rx + 0.0006, rz + 0.0016, E, 10),
-      ]), st, 'bone');
-      ribEnds[sd.k + i] = { E, plan, at, sCut, total };
-      // costal cartilage
-      const cp = [];
-      if (i <= 7) { const n = 12; for (let j = 0; j <= n; j++) cp.push(at(sCut + (total - sCut) * j / n)); }
-      else if (i <= 10) {
-        const prev = cartPts[sd.k + (i - 1)], tgt = prev[Math.round(prev.length * 0.68)].clone().add(V(0, -0.006, 0.002));
-        cp.push(E.clone(), lerpV(E, tgt, 0.5).add(V(0, 0.0, 0.004)), tgt);
-      } else cp.push(E.clone(), lerpV(E, E.clone().add(V(s * 0.004, -0.004, 0.006)), 0.5), E.clone().add(V(s * 0.004, -0.004, 0.006)));
-      cartPts[sd.k + i] = cp;
-      const c0 = i <= 2 ? 0.0058 : 0.0047, c1 = i <= 7 ? 0.0036 : 0.003;
-      attachMesh(thorax, staticSweep(cp, t => [c0 + (c1 - c0) * t, 0.0030 + 0.0006 * (i <= 2 ? 1 : 0) + 0.0008 * (1 - t)], V(0, 1, 0), 24, 8), st, 'cart');
-      ribEnds[sd.k + i].cart = cp[cp.length - 1];
-    }
-  }
-  // sternum: manubrium, body, xiphoid process (manubrium and body meet at the sternal angle, T4/5)
-  const S = STERNUM, Pn = V(0, S.notch[0], S.notch[1]), Pa = V(0, S.angle[0], S.angle[1]), Px = V(0, S.xiph[0], S.xiph[1]), Pt = V(0, S.tip[0], S.tip[1]);
-  STERNUM_PTS.top = Pn; STERNUM_PTS.low = Px;
-  const st = boneStruct('sternum', 'sternum', BONES.sternum, 'thorax', 'C');
-  const bumps = [];
-  for (const sx of [-1, 1]) {
-    bumps.push(ell(0.0075, 0.0085, 0.0065, V(sx * 0.0245, S.notch[0] - 0.007, S.notch[1] + 0.001), 10));   // clavicular notches
-    for (let i = 1; i <= 7; i++) { const y = RIB_YS[i - 1]; bumps.push(ell(0.0042, 0.0045, 0.0042, V(sx * (i === 1 ? 0.0255 : i === 2 ? 0.019 : 0.0135 + 0.0008 * (i > 5)), y, trunkSternumZ(y)), 8)); }
-  }
-  bumps.push(ell(0.0155, 0.0032, 0.0046, V(0, S.angle[0], S.angle[1] + 0.003), 10));                      // sternal angle ridge
-  attachMesh(thorax, merge([
-    staticSweep([Pn.clone().add(V(0, 0.002, 0)), lerpV(Pn, Pa, 0.5), Pa.clone().add(V(0, 0.001, 0))], t => [0.0285 - 0.0075 * t * (2 - t) - 0.002 * t, 0.0064 - 0.0006 * t], V(1, 0, 0), 14, 12),
-    staticSweep([Pa.clone().add(V(0, -0.001, 0)), lerpV(Pa, Px, 0.35), lerpV(Pa, Px, 0.7), Px], t => [0.0118 + 0.0052 * Math.sin(Math.PI * Math.pow(t, 0.8)) * 0.85 + 0.0016 * t, 0.0050 - 0.0004 * t], V(1, 0, 0), 24, 12),
-    ...bumps,
-  ]), st, 'bone');
-  attachMesh(thorax, staticSweep([Px.clone().add(V(0, 0.002, 0)), lerpV(Px, Pt, 0.5), Pt], t => [0.0078 * (1 - 0.75 * t * t), 0.0030 * (1 - 0.3 * t)], V(1, 0, 0), 8, 10), st, 'cart');
-}
-
-// upper limb bones
-// ── arm* sculpting kit: bone surfaces with their landmarks (tubercles, tuberosities, ridges), built at rest in world coordinates
-const armSp = (v, e) => Math.sign(v) * Math.pow(Math.abs(v), e);
-const armWrap = a => { a = (a + Math.PI) % (Math.PI * 2); if (a < 0) a += Math.PI * 2; return a - Math.PI; };
-// a smooth landmark: height h at (y0, th0) with spreads wy (along the bone) and wth (radians around it)
-const armBump = (y, th, y0, th0, wy, wth, h) => { const dy = (y - y0) / wy, da = armWrap(th - th0) / wth; return h * Math.exp(-(dy * dy + da * da)); };
-// polar radius of a superellipse with half-axes a (th = 0) and b (th = 90°); p < 2 pinches the tips into ridges
-const armPolar = (a, b, th, p = 2) => Math.pow(Math.pow(Math.abs(Math.cos(th)) / a, p) + Math.pow(Math.abs(Math.sin(th)) / b, p), -1 / p);
-// a tube along a centre line with a free section r = sec(f, th, centre): th runs from `lat` towards `ant`
-function armTube(pts, sec, o = {}) {
-  const S = o.S || 40, R = o.R || 20, lat = o.lat || V(1, 0, 0), ant = o.ant || V(0, 0, 1);
-  const curve = curveThrough(pts), nv = (S + 1) * R + 2, pos = new Float32Array(nv * 3), idx = [];
-  const c = V(), t = V(), u = V(), w = V(), c0 = V(), c1 = V();
-  let rh = 1;
-  for (let i = 0; i <= S; i++) {
-    const f = i / S; curve.getPointAt(f, c); curve.getTangentAt(f, t).normalize();
-    u.copy(lat).addScaledVector(t, -lat.dot(t)).normalize();
-    w.crossVectors(t, u); if (i === 0) rh = w.dot(ant) < 0 ? -1 : 1;
-    w.multiplyScalar(rh);
-    if (i === 0) c0.copy(c); if (i === S) c1.copy(c);
-    for (let j = 0; j < R; j++) {
-      const th = (j / R) * Math.PI * 2, r = Math.max(0.0005, sec(f, th, c)), k = (i * R + j) * 3, cs = Math.cos(th) * r, sn = Math.sin(th) * r;
-      pos[k] = c.x + u.x * cs + w.x * sn; pos[k + 1] = c.y + u.y * cs + w.y * sn; pos[k + 2] = c.z + u.z * cs + w.z * sn;
-    }
-  }
-  pos.set([c0.x, c0.y, c0.z, c1.x, c1.y, c1.z], (S + 1) * R * 3);
-  const cs = (S + 1) * R, ce = cs + 1;
-  for (let i = 0; i < S; i++) for (let j = 0; j < R; j++) {
-    const a = i * R + j, b = i * R + (j + 1) % R, c2 = (i + 1) * R + j, d = (i + 1) * R + (j + 1) % R;
-    if (rh > 0) idx.push(a, b, c2, b, d, c2); else idx.push(a, c2, b, b, c2, d);
-  }
-  for (let j = 0; j < R; j++) {
-    const j1 = (j + 1) % R;
-    if (rh > 0) idx.push(cs, j1, j, ce, S * R + j, S * R + j1); else idx.push(cs, j, j1, ce, S * R + j1, S * R + j);
-  }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  return g;
-}
-// a rounded solid (superellipsoid): e = 1 is an ellipsoid, e < 1 squares it off; `dir` tilts its long (y) axis
-function armBlob(c, rx, ry, rz, e = 1, dir = null, seg = 14, roll = 0) {
-  const nl = Math.max(6, Math.round(seg * 0.7)), nv = seg, pos = new Float32Array((nl + 1) * nv * 3), idx = [];
-  for (let i = 0; i <= nl; i++) {
-    const la = -Math.PI / 2 + Math.PI * i / nl, cl = armSp(Math.cos(la), e), sl = armSp(Math.sin(la), e);
-    for (let j = 0; j < nv; j++) { const lo = 2 * Math.PI * j / nv, k = (i * nv + j) * 3; pos[k] = rx * cl * armSp(Math.cos(lo), e); pos[k + 1] = ry * sl; pos[k + 2] = rz * cl * armSp(Math.sin(lo), e); }
-  }
-  for (let i = 0; i < nl; i++) for (let j = 0; j < nv; j++) { const a = i * nv + j, b = i * nv + (j + 1) % nv, c2 = (i + 1) * nv + j, d = (i + 1) * nv + (j + 1) % nv; idx.push(a, c2, b, b, c2, d); }
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals();
-  if (roll) g.rotateY(roll);
-  if (dir) g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), dir.clone().normalize()));
-  g.translate(c.x, c.y, c.z); return g;
-}
-for (const sd of SIDES) {
-  const s = sd.s, k = sd.k, F = FR[k], P = POINTS[k], thorax = FR.C.thorax;
-  const ul = 'ul' + k, X = (x, y, z) => V(x * s, y, z), LAT = V(s, 0, 0), ANT = V(0, 0, 1);
-  F.fingers.forEach((fg, i) => { F['mcp' + i] = fg.mcp; F['pip' + i] = fg.pip; F['dip' + i] = fg.dip; });   // named frames so muscle paths can anchor on the finger and thumb bones
-  F.tmcp = F.thumb.mcp; F.tip = F.thumb.ip;
-  const SC = X(0.024, 1.446, 0.074);
-  P.SC = SC;
-  // clavicle: S-shaped, flaring into a triangular sternal end and a flat acromial end
-  const cl = boneStruct(`clavicle.${k}`, 'clavicle', BONES.clavicle, ul, k);
-  attachMesh(thorax, armTube([SC, X(0.045, 1.4495, 0.0765), X(0.075, 1.4555, 0.0715), X(0.105, 1.4615, 0.0515), X(0.13, 1.4665, 0.0285), X(0.15, 1.4685, 0.0125), X(0.1685, 1.467, 0.0035)], (f, th) => {
-    const med = 1 - smooth(0, 0.14, f), lat = smooth(0.6, 0.96, f);
-    const a = 0.0056 + 0.0038 * med - 0.0027 * lat, b = 0.0062 + 0.0032 * med + 0.0036 * lat;
-    let r = armPolar(a, b, th, 2);
-    r += armBump(f, th, 0.8, 4.1, 0.07, 0.7, 0.0026) - armBump(f, th, 0.4, 4.71, 0.25, 0.6, 0.0014);   // conoid tubercle (under the lateral end), subclavian groove
-    return r;
-  }, { lat: V(0, 1, 0), ant: ANT, S: 44, R: 18 }), cl, 'bone');
-  // scapula: thin blade, thick lateral border, raised spine into the acromion, hooked coracoid, pear-shaped glenoid
-  const sc = boneStruct(`scapula.${k}`, 'scapula', BONES.scapula, ul, k);
-  const outline = [X(0.077, 1.426, -0.099), X(0.123, 1.431, -0.079), X(0.152, 1.424, -0.052), X(0.158, 1.385, -0.043), X(0.143, 1.335, -0.071), X(0.126, 1.288, -0.094), X(0.1, 1.255, -0.109), X(0.083, 1.296, -0.108), X(0.073, 1.36, -0.104)];
-  if (s < 0) outline.reverse();
-  const GL = X(0.1665, 1.4, -0.031);
-  attachMesh(F.scap, merge([
-    plate(outline, 0.0028),
-    armTube([X(0.158, 1.385, -0.045), X(0.142, 1.338, -0.072), X(0.126, 1.29, -0.095), X(0.103, 1.258, -0.108)], f => 0.0058 - 0.0024 * f, { lat: V(0, 0, 1), S: 18, R: 10 }),
-    armTube([X(0.074, 1.395, -0.104), X(0.11, 1.42, -0.098), X(0.142, 1.447, -0.077), X(0.159, 1.4585, -0.05), X(0.1715, 1.4645, -0.02), X(0.173, 1.4655, -0.003)], (f, th) => {
-      const up = 0.0082 * (1 - smooth(0.42, 0.86, f)) + 0.0042 * smooth(0.55, 1, f) + 0.0016, side = 0.0026 + 0.0105 * smooth(0.5, 0.95, f);
-      return armPolar(up, side, th, 2.4);
-    }, { lat: V(0, 1, 0), ant: V(0, 0, 1), S: 28, R: 12 }),
-    armTube([X(0.141, 1.423, -0.036), X(0.1435, 1.434, -0.0225), X(0.1465, 1.4365, -0.006), X(0.1525, 1.425, 0.014), X(0.1555, 1.409, 0.0285)], f => 0.0066 - 0.0024 * f, { lat: V(1, 0, 0), S: 16, R: 10 }),
-    armBlob(GL, 0.0042, 0.0195, 0.0128, 0.8, X(0.2, 1, 0.1).normalize().multiplyScalar(1), 16),
-    armBlob(X(0.1665, 1.4225, -0.031), 0.0042, 0.0045, 0.0065, 1, null, 8),
-    armBlob(X(0.077, 1.426, -0.099), 0.0045, 0.0048, 0.004, 1, null, 8),
-  ]), sc, 'bone');
-
-  // humerus: head, tubercles and groove, deltoid tuberosity, flattened distal end with epicondyles, trochlea and capitulum
-  const hu = boneStruct(`humerus.${k}`, 'humerus', BONES.humerus, ul, k);
-  const GH = P.GH, E = P.E;
-  attachMesh(F.hum, merge([
-    ell(0.0235, 0.0235, 0.0235, GH, 22),
-    armTube([X(0.186, 1.402, -0.025), X(0.198, 1.368, -0.026), X(0.2, 1.31, -0.0275), X(0.197, 1.25, -0.029), X(0.194, 1.19, -0.031), X(0.191, 1.14, -0.032), X(0.19, 1.118, -0.032)], (f, th, c) => {
-      const y = c.y, up = smooth(1.345, 1.405, y), dn = smooth(1.215, 1.122, y), mid = Math.exp(-Math.pow((y - 1.26) / 0.06, 2));
-      const a = 0.0118 + 0.0062 * up + 0.0158 * Math.pow(dn, 1.25) - 0.0007 * mid, b = 0.0118 + 0.0062 * up - 0.0036 * dn - 0.0007 * mid;
-      let r = armPolar(a, b, th, 2 - 0.5 * dn) * (1 + 0.05 * Math.cos(3 * th + 0.5) * smooth(1.3, 1.2, y));
-      r += armBump(y, th, 1.285, 0.4, 0.024, 0.55, 0.0034);
-      r -= armBump(y, th, 1.345, 0.95, 0.04, 0.35, 0.0026);
-      r -= 0.0013 * Math.exp(-Math.pow(armWrap(th - (4.1 + 2.3 * smooth(1.33, 1.19, y))) / 0.4, 2)) * smooth(1.355, 1.315, y) * smooth(1.17, 1.22, y);
-      return r;
-    }, { lat: LAT, ant: ANT, S: 46, R: 22 }),
-    armBlob(X(0.2075, 1.38, -0.033), 0.0088, 0.0175, 0.0118, 0.9, V(0.06, 1, 0), 14),     // greater tubercle
-    armBlob(X(0.1885, 1.376, -0.0065), 0.0068, 0.0145, 0.0078, 0.9, V(0, 1, 0.1), 12),     // lesser tubercle
-    ell(0.0125, 0.0105, 0.012, X(0.2105, 1.126, -0.034), 12),
-    ell(0.0125, 0.0085, 0.0115, X(0.1625, 1.124, -0.036), 12),
-    armBlob(X(0.1615, 1.118, -0.037), 0.0078, 0.0105, 0.0085, 0.9, null, 12),
-    armBlob(X(0.2185, 1.119, -0.0345), 0.0058, 0.0085, 0.0075, 0.9, null, 12),
-    latheBone(X(0.1665, 1.1075, -0.03), X(0.1965, 1.1075, -0.03), [0.0108, 0.0079, 0.0079, 0.0106]),     // trochlea (a spool)
-    ell(0.0086, 0.0086, 0.0086, X(0.2095, 1.1075, -0.0285), 14),                                        // capitulum
-  ]), hu, 'bone');
-  longBoneInner(hu, F.hum, X(0.198, 1.368, -0.026), X(0.191, 1.14, -0.032), 0.0065, [[GH, 0.018, 0.018, 0.018], [E.clone().add(V(0, 0.014, 0)), 0.016, 0.011, 0.009]]);
-
-  // ulna: olecranon hook and coronoid around the trochlear notch, three-sided shaft, head with styloid
-  const ul_ = boneStruct(`ulna.${k}`, 'ulna', BONES.ulna, ul, k);
-  const notch = []; for (let q = 0; q <= 8; q++) { const ph = q / 8 * Math.PI * 0.92; notch.push(X(0.1885, E.y + 0.0118 * Math.cos(ph), E.z - 0.0118 * Math.sin(ph))); }
-  attachMesh(F.elb, merge([
-    armTube([X(0.1875, 1.09, -0.034), X(0.1835, 1.03, -0.0345), X(0.178, 0.96, -0.033), X(0.173, 0.9, -0.0305), X(0.1705, 0.872, -0.029)], (f, th, c) => {
-      const y = c.y, t = smooth(1.085, 0.95, y), hd = smooth(0.905, 0.872, y);
-      const a = 0.0086 - 0.0034 * t + 0.0034 * hd, b = 0.0108 - 0.0042 * t + 0.0022 * hd;
-      let r = armPolar(a, b, th, 2) * (1 + 0.13 * Math.cos(3 * th) * (0.35 + 0.65 * t) * (1 - hd));
-      return r;
-    }, { lat: LAT, ant: ANT, S: 40, R: 18 }),
-    armBlob(X(0.1875, 1.119, -0.0455), 0.0105, 0.0165, 0.0125, 0.85, V(0, 1, -0.28), 16),          // olecranon
-    armBlob(X(0.1875, 1.0865, -0.0175), 0.0105, 0.0078, 0.0125, 0.85, V(0, 0.2, 1), 14),            // coronoid process
-    armTube(notch, () => 0.0042, { lat: V(1, 0, 0), S: 16, R: 10 }),                                // rim of the trochlear notch
-    armBlob(X(0.1705, 0.8685, -0.0295), 0.0088, 0.0082, 0.0088, 1, null, 12),                       // ulnar head
-    armBlob(X(0.1665, 0.857, -0.0335), 0.0032, 0.0078, 0.0032, 1, null, 8),                          // styloid process
-  ]), ul_, 'bone');
-  longBoneInner(ul_, F.elb, X(0.1835, 1.03, -0.0345), X(0.1735, 0.9, -0.0305), 0.0036, null);
-
-  // radius: disc head, neck, tuberosity, bowed three-sided shaft, wide distal end with styloid and dorsal tubercle
-  const ra = boneStruct(`radius.${k}`, 'radius', BONES.radius, ul, k);
-  attachMesh(F.rad, merge([
-    cyl(P.RH.clone().add(V(0, 0.0055, 0)), P.RH.clone().add(V(0, -0.0045, 0)), 0.011, 0.0105, 18),
-    armTube([X(0.2105, 1.1, -0.026), X(0.2105, 1.086, -0.0265), X(0.2115, 1.05, -0.027), X(0.2135, 1.0, -0.0275), X(0.2155, 0.95, -0.0285), X(0.2145, 0.9, -0.0275), X(0.2125, 0.866, -0.026)], (f, th, c) => {
-      const y = c.y, t = smooth(1.075, 0.96, y), dist = smooth(0.945, 0.872, y);
-      const a = 0.0062 + 0.0016 * t + 0.0098 * dist, b = 0.0062 + 0.0016 * t + 0.0036 * dist;
-      let r = armPolar(a, b, th, 2) * (1 + 0.12 * Math.cos(3 * (th - Math.PI)) * (1 - 0.7 * dist));
-      r += armBump(y, th, 1.052, 3.7, 0.011, 0.55, 0.0042) + armBump(y, th, 0.878, 4.5, 0.008, 0.4, 0.0016);
-      return r;
-    }, { lat: LAT, ant: ANT, S: 40, R: 18 }),
-    armBlob(X(0.2265, 0.8605, -0.0255), 0.0042, 0.0078, 0.0045, 1, V(0.1, 1, 0), 10),             // radial styloid
-    armBlob(X(0.2125, 0.8648, -0.026), 0.0172, 0.0048, 0.0112, 0.9, null, 14),                       // carpal articular end
-  ]), ra, 'bone');
-  longBoneInner(ra, F.rad, X(0.2115, 1.05, -0.027), X(0.2145, 0.9, -0.0275), 0.0040, [[X(0.2125, 0.872, -0.026), 0.012, 0.006, 0.008]]);
-
-  // carpals: rounded blocks, each tilted the way the bone sits, with the scaphoid tubercle, capitate head and hamate hook
-  const CP = { scaphoid: [0.0072, 0.0118, 0.0066, 0.85, V(0.45, 1, 0.5)], lunate: [0.0078, 0.0068, 0.0072, 0.8, V(0, 1, 0)], triquetrum: [0.0066, 0.0062, 0.0066, 0.8, V(-0.2, 1, 0)], pisiform: [0.0048, 0.0052, 0.0048, 1, null],
-    trapezium: [0.0072, 0.0075, 0.0066, 0.8, V(-0.3, 1, 0.3)], trapezoid: [0.006, 0.0066, 0.0062, 0.75, V(0, 1, 0)], capitate: [0.0066, 0.0098, 0.0068, 0.85, V(0, 1, 0)], hamate: [0.0068, 0.0082, 0.0066, 0.8, V(0.15, 1, 0)] };
-  for (const [cid, nm, x, y, z, rx, ry, rz, note] of CARPALS) {
-    const st = boneStruct(`${cid}.${k}`, 'carpal', { name: nm, latin: 'Os ' + cid, type: 'Short bone · carpal', plain: `One of the 8 carpal bones of the wrist. ${note}`,
-      landmarks: 'Proximal row: scaphoid, lunate, triquetrum, pisiform. Distal row: trapezium, trapezoid, capitate, hamate.', joints: 'Radiocarpal, midcarpal and carpometacarpal joints.',
-      clinical: note, fact: 'Mnemonic, lateral to medial, proximal then distal row: "Some Lovers Try Positions That They Can\'t Handle".' }, ul, k);
-    const c = CP[cid], gs = [armBlob(X(x, y, z), c[0], c[1], c[2], c[3], c[4] ? V(c[4].x * s, c[4].y, c[4].z) : null, 12)];
-    if (cid === 'hamate') gs.push(armBlob(X(x + 0.0005, y - 0.003, z + 0.0075), 0.0022, 0.0062, 0.0035, 1, V(0.1 * s, 1, 0.5), 8));
-    if (cid === 'scaphoid') gs.push(armBlob(X(x + 0.0035, y - 0.0052, z + 0.0045), 0.0034, 0.0042, 0.0032, 1, null, 8));
-    if (cid === 'capitate') gs.push(armBlob(X(x, y + 0.0062, z), 0.0058, 0.0058, 0.0058, 1, null, 10));
-    attachMesh(F.hand, merge(gs), st, 'bone');
-  }
-  // metacarpals + phalanges: drawn on a natural 1.85 cm finger spacing (a flexion axis parallel to x does not care where along x a finger sits)
-  const mcInfo = n => ({ name: `Metacarpal ${['I', 'II', 'III', 'IV', 'V'][n - 1]}`, latin: `Os metacarpale ${n}`, type: 'Long bone (miniature)',
+for (const { k } of SIDES) {   // arm
+  const F = FR[k], ul = 'ul' + k;
+  for (const [base, f] of [['clavicle', F.clav], ['scapula', F.scap], ['humerus', F.hum], ['ulna', F.elb], ['radius', F.rad]]) bone(f, `${base}.${k}`, base, BONES[base], ul, k);
+  for (const [id, name, note] of CARPALS) bone(F.hand, `${id}.${k}`, 'carpal', { name, latin: 'Os ' + id, type: 'Short bone · carpal', plain: `One of the 8 carpal bones of the wrist. ${note}`,
+    landmarks: 'Proximal row: scaphoid, lunate, triquetrum, pisiform. Distal row: trapezium, trapezoid, capitate, hamate.', joints: 'Radiocarpal, midcarpal and carpometacarpal joints.',
+    clinical: note, fact: 'Mnemonic, lateral to medial, proximal then distal row: "Some Lovers Try Positions That They Can\'t Handle".' }, ul, k);
+  const metacarpal = n => bone(F.hand, `mc${n}.${k}`, 'metacarpal', { name: `Metacarpal ${ROMAN[n - 1]}`, latin: `Os metacarpale ${n}`, type: 'Long bone (miniature)',
     plain: n === 1 ? 'The thumb\'s metacarpal: short, thick and free to swing, which lets the thumb oppose.' : 'One of the long bones of the palm; its head is the knuckle.',
     landmarks: 'Base, shaft, head.', joints: 'Carpometacarpal and metacarpophalangeal (MCP) joints.',
     clinical: n === 5 ? 'A "boxer\'s fracture" breaks the neck of the 5th metacarpal after a punch.' : n === 1 ? 'A Bennett fracture breaks into the base of the thumb metacarpal.' : 'Knuckle fractures can rotate a finger: check that the fingers point to the scaphoid when making a fist.',
-    fact: 'The hand has 27 bones: 8 carpals, 5 metacarpals, 14 phalanges.' });
-  const armPh = (a, L, base, shaft, head, tuft) => (f, th) => {   // section of a phalanx: wide base, waisted shaft, pulley head; flat on the palm side
-    const r = shaft + (base - shaft) * (1 - smooth(0, 0.22, f)) + (head - shaft) * smooth(0.72, 0.95, f) + (tuft || 0) * smooth(0.6, 0.9, f);
-    const taper = 1 - 0.8 * smooth(0.9, 1, f) * (tuft ? 1 : 0.4);
-    return armPolar(r * 1.05, r * 0.9, th, 2.2) * taper;
-  };
-  const FXH = [0.2205, 0.202, 0.1835, 0.165], MCB = [0.208, 0.1975, 0.187, 0.177];
-  F.fingers.forEach((fg, fi) => {
-    const dx = FXH[fi] - fg.x, st = boneStruct(`mc${fg.n}.${k}`, 'metacarpal', mcInfo(fg.n), ul, k);
-    const hd = X(FXH[fi], fg.yh, -0.022), bs = X(MCB[fi], 0.8225, -0.0272), mid = lerpV(bs, hd, 0.5).add(V(0, 0, -0.0028));
-    attachMesh(F.hand, merge([
-      armTube([bs, mid, hd.clone().add(V(0, 0.004, -0.0005))], (f, th) => armPolar(0.0042 + 0.0034 * (1 - smooth(0, 0.2, f)) + 0.0014 * smooth(0.75, 1, f), 0.0041 + 0.0022 * (1 - smooth(0, 0.2, f)), th, 2.2) * (1 - 0.15 * smooth(0.92, 1, f)), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 14, R: 10 }),
-      armBlob(hd, 0.0058, 0.0062, 0.0058, 1, null, 10),
-    ]), st, 'bone');
-    const segs = [['proximal', fg.mcp, fg.head, fg.lens[0]], ['middle', fg.pip, fg.head.clone().add(V(0, -fg.lens[0], 0.001)), fg.lens[1]], ['distal', fg.dip, fg.head.clone().add(V(0, -fg.lens[0] - fg.lens[1], 0.0015)), fg.lens[2]]];
-    segs.forEach(([pn, pv, a, L]) => {
-      const ph = boneStruct(`ph${fg.n}${pn[0]}.${k}`, 'phalanx', { name: `${pn[0].toUpperCase() + pn.slice(1)} phalanx, ${fg.nm.toLowerCase()} finger`, latin: 'Phalanx', type: 'Long bone (miniature)',
-        plain: 'A finger bone. Each finger has three phalanges; the thumb has two.', landmarks: 'Base, shaft, head; distal phalanges end in a tuft under the nail.',
-        joints: pn === 'proximal' ? 'MCP and PIP joints.' : pn === 'middle' ? 'PIP and DIP joints.' : 'DIP joint.', clinical: 'A "mallet finger" is a torn extensor tendon at the base of the distal phalanx.', fact: 'Phalanx comes from the Greek for a line of soldiers.' }, ul, k);
-      const top = a.clone().add(V(dx * s, -0.0015, 0)), bot = a.clone().add(V(dx * s, -L + 0.0015, 0.0005)), dist = pn === 'distal';
-      attachMesh(pv, merge([
-        armTube([top, bot], armPh(top, L, dist ? 0.0052 : pn === 'proximal' ? 0.0058 : 0.0048, dist ? 0.0032 : 0.0036, dist ? 0.0034 : 0.0046, dist ? 0.0016 : 0), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }),
-        dist ? null : armBlob(bot.clone().add(V(0, 0.0012, 0)), 0.0046, 0.0042, 0.0044, 1, null, 8),
-      ]), ph, 'bone');
-    });
+    fact: 'The hand has 27 bones: 8 carpals, 5 metacarpals, 14 phalanges.' }, ul, k);
+  ['Index', 'Middle', 'Ring', 'Little'].forEach((nm, i) => {
+    metacarpal(i + 2);
+    for (const [pn, f] of [['proximal', F['mcp' + i]], ['middle', F['pip' + i]], ['distal', F['dip' + i]]]) bone(f, `ph${i + 2}${pn[0]}.${k}`, 'phalanx', { name: `${cap1(pn)} phalanx, ${nm.toLowerCase()} finger`, latin: 'Phalanx', type: 'Long bone (miniature)',
+      plain: 'A finger bone. Each finger has three phalanges; the thumb has two.', landmarks: 'Base, shaft, head; distal phalanges end in a tuft under the nail.',
+      joints: pn === 'proximal' ? 'MCP and PIP joints.' : pn === 'middle' ? 'PIP and DIP joints.' : 'DIP joint.', clinical: 'A "mallet finger" is a torn extensor tendon at the base of the distal phalanx.', fact: 'Phalanx comes from the Greek for a line of soldiers.' }, ul, k);
   });
-  {
-    const T = F.thumb, base = X(0.217, 0.826, -0.022);
-    const st = boneStruct(`mc1.${k}`, 'metacarpal', mcInfo(1), ul, k);
-    attachMesh(F.hand, merge([
-      armTube([base, lerpV(base, T.head, 0.5).add(V(0.0008 * s, 0, -0.002)), T.head.clone()], (f, th) => armPolar(0.0052 + 0.0042 * (1 - smooth(0, 0.25, f)) + 0.0012 * smooth(0.75, 1, f), 0.0048 + 0.0028 * (1 - smooth(0, 0.25, f)), th, 2.2), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 14, R: 10 }),
-      armBlob(T.head.clone(), 0.0062, 0.0062, 0.0058, 1, null, 10),
-    ]), st, 'bone');
-    const p1 = boneStruct(`ph1p.${k}`, 'phalanx', { name: 'Proximal phalanx, thumb', latin: 'Phalanx proximalis pollicis', type: 'Long bone (miniature)', plain: 'The thumb has two phalanges.', landmarks: 'Base, shaft, head.', joints: 'MCP and IP joints of the thumb.', clinical: '"Skier\'s thumb" tears the ulnar collateral ligament at its base.', fact: 'Losing the thumb removes about 40% of hand function.' }, ul, k);
-    const e1 = T.head.clone().addScaledVector(T.dir, T.lens[0]);
-    attachMesh(T.mcp, merge([armTube([T.head.clone(), e1], armPh(null, T.lens[0], 0.0058, 0.0042, 0.0048, 0), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }), armBlob(e1, 0.0048, 0.0044, 0.0046, 1, null, 8)]), p1, 'bone');
-    const p2 = boneStruct(`ph1d.${k}`, 'phalanx', { name: 'Distal phalanx, thumb', latin: 'Phalanx distalis pollicis', type: 'Long bone (miniature)', plain: 'The tip bone of the thumb.', landmarks: 'Base, tuft.', joints: 'Interphalangeal joint.', clinical: 'Crush injuries of the tip are common.', fact: 'The nail sits on its dorsal surface.' }, ul, k);
-    attachMesh(T.ip, armTube([e1, e1.clone().addScaledVector(T.dir, T.lens[1])], armPh(null, T.lens[1], 0.0054, 0.0036, 0.0036, 0.0018), { lat: V(1, 0, 0), ant: V(0, 0, 1), S: 8, R: 10 }), p2, 'bone');
-  }
+  metacarpal(1);
+  bone(F.tmcp, `ph1p.${k}`, 'phalanx', { name: 'Proximal phalanx, thumb', latin: 'Phalanx proximalis pollicis', type: 'Long bone (miniature)', plain: 'The thumb has two phalanges.', landmarks: 'Base, shaft, head.', joints: 'MCP and IP joints of the thumb.', clinical: '"Skier\'s thumb" tears the ulnar collateral ligament at its base.', fact: 'Losing the thumb removes about 40% of hand function.' }, ul, k);
+  bone(F.tip, `ph1d.${k}`, 'phalanx', { name: 'Distal phalanx, thumb', latin: 'Phalanx distalis pollicis', type: 'Long bone (miniature)', plain: 'The tip bone of the thumb.', landmarks: 'Base, tuft.', joints: 'Interphalangeal joint.', clinical: 'Crush injuries of the tip are common.', fact: 'The nail sits on its dorsal surface.' }, ul, k);
 }
-// lower limb bones
-for (const sd of SIDES) {
-  const s = sd.s, k = sd.k, F = FR[k], P = POINTS[k], ll = 'll' + k, X = (x, y, z) => V(x * s, y, z);
-  const H = P.H, K = P.K;
-  const fe = boneStruct(`femur.${k}`, 'femur', BONES.femur, ll, k);
-  attachMesh(F.fem, llGeo('femur', s), fe, 'bone');
-  longBoneInner(fe, F.fem, X(0.128, 0.9, 0.0), X(0.09, 0.53, 0.0), 0.008, [[H, 0.019, 0.019, 0.019], [X(0.14, 0.905, -0.006), 0.013, 0.017, 0.013], [K.clone().add(V(0, 0.02, -0.005)), 0.034, 0.022, 0.021]]);
-  const pa = boneStruct(`patella.${k}`, 'patella', BONES.patella, ll, k);
-  attachMesh(F.tib, ell(0.021, 0.024, 0.0105, K.clone().add(V(0, 0.036, 0.035)), 16), pa, 'bone');
-  const ti = boneStruct(`tibia.${k}`, 'tibia', BONES.tibia, ll, k);
-  attachMesh(F.tib, llGeo('tibia', s), ti, 'bone');
-  longBoneInner(ti, F.tib, X(0.088, 0.465, -0.002), X(0.08, 0.092, -0.005), 0.0085, [[K.clone().add(V(0, -0.03, 0)), 0.03, 0.02, 0.024], [X(0.08, 0.105, -0.005), 0.016, 0.015, 0.016]]);
-  const fi = boneStruct(`fibula.${k}`, 'fibula', BONES.fibula, ll, k);
-  attachMesh(F.tib, merge([
-    ell(0.009, 0.009, 0.009, X(0.121, 0.45, -0.018), 10),
-    latheBone(X(0.121, 0.445, -0.018), X(0.108, 0.07, -0.014), [0.008, 0.0055, 0.006, 0.006, 0.0055, 0.0065, 0.009], 12),
-    ell(0.008, 0.016, 0.009, X(0.108, 0.068, -0.014), 10),
-  ]), fi, 'bone');
-  longBoneInner(fi, F.tib, X(0.121, 0.445, -0.018), X(0.108, 0.07, -0.014), 0.0028, null);
-  // foot
-  const ta = boneStruct(`talus.${k}`, 'talus', BONES.talus, ll, k);
-  attachMesh(F.foot, llGeo('talus', s), ta, 'bone');
-  const ca = boneStruct(`calcaneus.${k}`, 'calcaneus', BONES.calcaneus, ll, k);
-  attachMesh(F.foot2, llGeo('calcaneus', s), ca, 'bone');
-  const TARS = LL_TARS.map(([tid, c, r]) => [tid, X(...c), r]);
-  for (const [tid, c, r] of TARS) {
-    const st = boneStruct(`${tid}.${k}`, 'tarsal', { name: TARSAL_INFO[tid], latin: 'Os tarsi', type: 'Short bone · tarsal', plain: 'One of the 7 tarsal bones that form the back half of the foot and its arches.',
-      landmarks: 'Articular facets for its neighbours.', joints: 'Intertarsal and tarsometatarsal joints.', clinical: tid === 'navicular' ? 'Stress fractures of the navicular occur in sprinters and are easily missed.' : 'The tarsometatarsal (Lisfranc) joint line can be disrupted in a twisting fall.',
-      fact: 'The 7 tarsals: talus, calcaneus, navicular, cuboid and three cuneiforms.' }, ll, k);
-    attachMesh(F.foot2, tarsalGeo(c, r), st, 'bone');
-  }
-  const MT = [[0.06, 0.145, [0.008, 0.006, 0.0055, 0.0075]], [0.073, 0.15, [0.006, 0.0042, 0.0038, 0.0052]], [0.086, 0.145, [0.006, 0.0042, 0.0038, 0.0052]], [0.098, 0.138, [0.0058, 0.004, 0.0036, 0.005]], [0.11, 0.128, [0.0062, 0.004, 0.0036, 0.0048]]];
-  MT.forEach(([x, zh, rr], i) => {
-    const n = i + 1;
-    const st = boneStruct(`mt${n}.${k}`, 'metatarsal', { name: `Metatarsal ${['I', 'II', 'III', 'IV', 'V'][i]}`, latin: `Os metatarsale ${n}`, type: 'Long bone (miniature)',
+for (const { k } of SIDES) {   // leg
+  const F = FR[k], ll = 'll' + k;
+  for (const [base, f] of [['femur', F.fem], ['patella', F.tib], ['tibia', F.tib], ['fibula', F.tib], ['talus', F.foot], ['calcaneus', F.foot2]]) bone(f, `${base}.${k}`, base, BONES[base], ll, k);
+  for (const [id, name] of Object.entries(TARSAL_INFO)) bone(F.foot2, `${id}.${k}`, 'tarsal', { name, latin: 'Os tarsi', type: 'Short bone · tarsal', plain: 'One of the 7 tarsal bones that form the back half of the foot and its arches.',
+    landmarks: 'Articular facets for its neighbours.', joints: 'Intertarsal and tarsometatarsal joints.', clinical: id === 'navicular' ? 'Stress fractures of the navicular occur in sprinters and are easily missed.' : 'The tarsometatarsal (Lisfranc) joint line can be disrupted in a twisting fall.',
+    fact: 'The 7 tarsals: talus, calcaneus, navicular, cuboid and three cuneiforms.' }, ll, k);
+  for (let n = 1; n <= 5; n++) {
+    bone(F.foot2, `mt${n}.${k}`, 'metatarsal', { name: `Metatarsal ${ROMAN[n - 1]}`, latin: `Os metatarsale ${n}`, type: 'Long bone (miniature)',
       plain: n === 1 ? 'The big-toe metatarsal: short and strong, it takes about a third of forefoot load.' : 'A long bone of the forefoot; its head is part of the ball of the foot.',
       landmarks: 'Base, shaft, head.', joints: 'Tarsometatarsal and metatarsophalangeal joints.',
       clinical: n === 5 ? 'A fracture at the base of the 5th metatarsal (Jones fracture) heals slowly.' : n === 2 ? 'The 2nd metatarsal is the commonest site of a "march" stress fracture.' : 'Metatarsal heads bear weight at push-off.',
       fact: 'The metatarsal heads are the fulcrum when you rise on tiptoe.' }, ll, k);
-    attachMesh(F.foot2, latheBone(X(x, 0.04, 0.078), X(x + (i === 0 ? 0.0 : 0.002), i === 0 ? 0.016 : 0.014, zh), rr, 10), st, 'bone');
-    const lens = i === 0 ? [0.028, 0.022] : [0.02, 0.012, 0.01];
-    let a = X(x + 0.001, i === 0 ? 0.014 : 0.012, zh + 0.004);
-    lens.forEach((L, j) => {
-      const nm = lens.length === 2 ? ['proximal', 'distal'][j] : ['proximal', 'middle', 'distal'][j];
-      const ph = boneStruct(`toe${n}${nm[0]}.${k}`, 'toe', { name: `${nm[0].toUpperCase() + nm.slice(1)} phalanx, ${n === 1 ? 'big toe (hallux)' : `toe ${n}`}`, latin: 'Phalanx', type: 'Long bone (miniature)',
-        plain: 'A toe bone: 14 in each foot, like the fingers.', landmarks: 'Base, shaft, head.', joints: 'Interphalangeal joints.', clinical: n === 1 ? 'Hallux valgus (a bunion) angles the big toe towards the others.' : 'Stubbed toes often fracture the proximal phalanx.', fact: 'The big toe has two phalanges; the others have three.' }, ll, k);
-      const b = a.clone().add(V(0, -0.002, L));
-      attachMesh(F.foot2, latheBone(a, b, i === 0 ? [0.0065, 0.005, 0.0055] : [0.0045, 0.0035, 0.0038], 10), ph, 'bone');
-      a = b.clone().add(V(0, 0, 0.0015));
-    });
-  });
+    for (const pn of n === 1 ? ['proximal', 'distal'] : ['proximal', 'middle', 'distal']) bone(F.foot2, `toe${n}${pn[0]}.${k}`, 'toe', { name: `${cap1(pn)} phalanx, ${n === 1 ? 'big toe (hallux)' : `toe ${n}`}`, latin: 'Phalanx', type: 'Long bone (miniature)',
+      plain: 'A toe bone: 14 in each foot, like the fingers.', landmarks: 'Base, shaft, head.', joints: 'Interphalangeal joints.', clinical: n === 1 ? 'Hallux valgus (a bunion) angles the big toe towards the others.' : 'Stubbed toes often fracture the proximal phalanx.', fact: 'The big toe has two phalanges; the others have three.' }, ll, k);
+  }
 }
 
 // ─── 2.8 Centre-of-mass and load anchors ──────────────────────────────────
@@ -1435,29 +717,239 @@ for (const sd of SIDES) {
   const s = sd.s, F = FR[sd.k], P = POINTS[sd.k], C = COM[sd.k];
   C.upperArm = anchorAt(F.hum, lerpV(P.GH, P.E, 0.436));
   C.forearm = anchorAt(F.elb, lerpV(P.E, P.W, 0.43));
-  C.hand = anchorAt(F.hand, P.W.clone().add(V(0, -0.075, 0.004)));
-  C.grip = anchorAt(F.hand, P.W.clone().add(V(-0.004 * s, -0.072, 0.014)));
+  C.hand = anchorAt(F.hand, P.W.clone().add(V(0, -0.075, -0.008)));
+  C.grip = anchorAt(F.hand, P.W.clone().add(V(-0.004 * s, -0.074, 0.018)));
   C.thigh = anchorAt(F.fem, lerpV(P.H, P.K, 0.433));
   C.leg = anchorAt(F.tib, lerpV(P.K, P.A, 0.433));
-  C.foot = anchorAt(F.foot2, V(0.082 * s, 0.04, 0.045));
+  C.foot = anchorAt(F.foot2, V(0.082 * s, 0.036, 0.013));
   C.ankleW = anchorAt(F.tib, P.A.clone().add(V(0, 0.025, 0)));
-  C.mtHeads = anchorAt(F.foot2, V(0.083 * s, 0.006, 0.14));
+  C.mtHeads = anchorAt(F.foot2, V(0.11 * s, 0.006, 0.076));
 }
 COM.C.head = anchorAt(FR.C.head, AO.clone().add(V(0, 0.06, 0.022)));
 COM.C.headNeck = anchorAt(FR.C.head, AO.clone().add(V(0, 0.035, 0.016)));
-COM.C.trunkUpper = anchorAt(FR.C.thorax, V(0, 1.22, 0.012));
-COM.C.pelvisSeg = anchorAt(pelvisF, V(0, 0.97, 0.0));
+COM.C.trunkUpper = anchorAt(FR.C.thorax, V(0, 1.225, -0.01));
+COM.C.pelvisSeg = anchorAt(pelvisF, V(0, 0.97, -0.035));
+
+// ─── 2.8a Scanned muscles ─────────────────────────────────────────────────
+// 00-soft.js (made by tools/bones/soft.py) holds real muscle shapes in the pose the rig is built in, right side; the left is the mirror
+// image. A point is carried by the bones it is attached to and, in between, by a path (Wire) that runs through the muscle and rides on
+// the joints, so a muscle stretches from bone to bone as its line of pull does. The mechanics never read these shapes: they use the Sweeps.
+const SOFT_PARTS = new Map(), SOFTS = [];
+for (const [head, data] of [[SOFT_HEAD, SOFT_DATA], [TUBE_HEAD, TUBE_DATA]]) { const bytes = await unpack(data); for (const h of head) { h.bytes = bytes; if (!SOFT_PARTS.has(h.k)) SOFT_PARTS.set(h.k, []); SOFT_PARTS.get(h.k).push(h); } }
+const ownPart = (h, side) => !h.c || (h.c === 1) === (side !== 'L');   // stored for the right side; 1 = right or midline only, 2 = left only
+let SPIN_AT = 0;   // counts pose updates, so each joint's turn is worked out once per pose
+function spin(f) {   // turn of a joint frame as a product of its own rotations: unlike a turn read from a matrix, its sign stays true past 180 degrees
+  const u = f.userData; if (u.spinAt !== SPIN_AT) { u.spinAt = SPIN_AT; u.spin = (u.spin || new THREE.Quaternion()).copy(f.quaternion); if (f.parent && f.parent !== scene) u.spin.premultiply(spin(f.parent)); } return u.spin;
+}
+// How far the ribs reach from the middle of the chest, by height and direction (front to back), both sides alike.
+const CHEST = {
+  low: 1.16, step: 0.025, rows: 14, cols: 19, map: null, rest: null, undo: null,
+  build() {
+    const { rows, cols } = this, R = new Float32Array(rows * cols), p = V(); this.rest = FR.C.thorax.matrixWorld.clone(); this.undo = this.rest.clone().invert();
+    for (const m of FR.C.thorax.children) if (/^rib\d+\.R$/.test(m.userData.sid)) { const a = m.geometry.attributes.position; for (let i = 0; i < a.count; i++) { p.fromBufferAttribute(a, i).applyMatrix4(this.rest); const k = clamp(Math.round((p.y - this.low) / this.step), 0, rows - 1) * cols + Math.round(Math.atan2(Math.abs(p.x), p.z) / Math.PI * (cols - 1)); R[k] = Math.max(R[k], Math.hypot(p.x, p.z)); } }
+    const near = (g, i, j, f) => { const l = []; for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const v = g[clamp(i + a, 0, rows - 1) * cols + clamp(j + b, 0, cols - 1)]; if (v) l.push(v); } return l.length ? f(l) : 0; }, each = (g, f) => g.map((_, k) => f((k / cols) | 0, k % cols, k));
+    let g = R; while (g.some(v => !v)) { const h = g; g = each(h, (i, j, k) => h[k] || near(h, i, j, l => Math.max(...l))); }   // gaps between ribs
+    this.map = each(g, (i, j) => near(g, i, j, l => l.reduce((a, b) => a + b) / l.length));
+  },
+  reach(x, y, z) { const { cols, rows, map } = this, i = clamp((y - this.low) / this.step, 0, rows - 1.001), j = clamp(Math.atan2(Math.abs(x), z) / Math.PI * (cols - 1), 0, cols - 1.001), a = i | 0, b = j | 0, u = i - a, w = j - b, k = a * cols + b; return (map[k] * (1 - w) + map[k + 1] * w) * (1 - u) + (map[k + cols] * (1 - w) + map[k + cols + 1] * w) * u; },
+  clear(p, gap, from) {   // move p outwards until it is as far from the ribs as at rest, and higher the further it has slid from there
+    FR.C.thorax.worldToLocal(p).applyMatrix4(this.rest); const r = Math.hypot(p.x, p.z), k = Math.max(1, (this.reach(p.x, p.y, p.z) + gap + 0.5 * Math.min(p.distanceTo(from), 0.05)) / r);
+    p.x *= k; p.z *= k; return FR.C.thorax.localToWorld(p.applyMatrix4(this.undo));
+  },
+};
+CHEST.build();
+const WIRE_S = 30, _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
+class Wire {
+  constructor(spec, side, top) {
+    const s = side === 'R' ? 1 : -1, n = WIRE_S + 1;   // stored for the right side
+    this.frames = spec.map(p => frameOf(p[0], side)); this.at = spec.map((p, i) => this.frames[i].worldToLocal(V(p[1] * s, p[2], p[3])));
+    this.also = spec.map(p => { const l = []; for (let i = 4; i < p.length; i += 2) { const f = frameOf(p[i], side); l.push([f, p[i + 1], f.worldToLocal(V(p[1] * s, p[2], p[3]))]); } return l; });   // other bones that share in carrying an anchor
+       this.undo = this.frames.map(f => spin(f).clone().conjugate());
+    this.pts = spec.map(() => V()); this.C = new Float32Array(n * 3); this.T = new Float32Array(n * 3); this.k = new Float32Array(spec.length); this.twist = new Float32Array(spec.length); this.P = Array.from({ length: n }, () => new THREE.Quaternion()); this.turn = spec.map(() => new THREE.Quaternion());
+    this.trace(); this.C0 = this.C.slice(); this.T0 = this.T.slice(); this.rest = this.length;
+    if (top) this.gap = Array.from({ length: n }, (_, i) => { const q = this.C0.subarray(i * 3); return Math.min(Math.hypot(q[0], q[2]) - CHEST.reach(...q), 0.028); });   // the top layer of the trunk slides over the ribs and the muscles on them
+    this.joint = this.frames.slice(1).map((f, i) => {   // between two anchors on different bones: where along the way the joint between them is passed
+      const up = x => { const l = []; for (; x && x !== scene; x = x.parent) l.push(x); return l; }, a = up(this.frames[i]), b = up(f), s = [...a.filter(x => !b.includes(x)), ...b.filter(x => !a.includes(x))]; let best = 1e9, at = (this.k[i] + this.k[i + 1]) / 2;
+      for (const x of s) { x.getWorldPosition(_n); for (let r = Math.ceil(this.k[i] * WIRE_S); r <= this.k[i + 1] * WIRE_S; r++) { const d = _t.fromArray(this.C0, r * 3).distanceTo(_n); if (d < best) { best = d; at = r / WIRE_S; } } } return at;
+    });
+  }
+  trace() {   // rings: WIRE_S + 1 evenly spaced points on a smooth curve through the anchors
+    const p = this.pts, m = p.length, { C, T, k } = this; this.frames.forEach((f, i) => { f.localToWorld(_t.copy(this.at[i])); p[i].copy(_t); for (const [g, w, x] of this.also[i]) p[i].addScaledVector(g.localToWorld(_n.copy(x)).sub(_t), w); });
+    k[0] = 0; for (let i = 1; i < m; i++) k[i] = k[i - 1] + p[i].distanceTo(p[i - 1]); this.length = k[m - 1]; for (let i = 1; i < m; i++) k[i] /= this.length;
+    if (m === 2) for (let i = 0; i <= WIRE_S; i++) _c.copy(p[0]).lerp(p[1], i / WIRE_S).toArray(C, i * 3);
+    else {
+      const N = 10, all = (m - 1) * N + 1; if (!(Wire.L?.length >= all)) { Wire.L = new Float32Array(all); Wire.X = new Float32Array(all * 3); }
+      const { X, L } = Wire; let c = 0, len = 0;
+      for (let i = 0; i < m - 1; i++) {
+        const b = p[i], d = p[i + 1], a = i ? p[i - 1] : _n.copy(b).multiplyScalar(2).sub(d), e = i < m - 2 ? p[i + 2] : _b.copy(d).multiplyScalar(2).sub(b), t0 = Math.max(Math.sqrt(a.distanceTo(b)), 1e-4), t1 = Math.max(Math.sqrt(b.distanceTo(d)), 1e-4), t2 = Math.max(Math.sqrt(d.distanceTo(e)), 1e-4);
+        for (let j = i ? 1 : 0; j <= N; j++, c++) {
+          const u = j / N;
+          for (const x of ['x', 'y', 'z']) {
+            const g = ((b[x] - a[x]) / t0 - (d[x] - a[x]) / (t0 + t1) + (d[x] - b[x]) / t1) * t1, h = ((d[x] - b[x]) / t1 - (e[x] - b[x]) / (t1 + t2) + (e[x] - d[x]) / t2) * t1;
+            X[c * 3 + (x === 'x' ? 0 : x === 'y' ? 1 : 2)] = b[x] + g * u + (3 * (d[x] - b[x]) - 2 * g - h) * u * u + (2 * (b[x] - d[x]) + g + h) * u * u * u;
+          }
+          if (c) len += Math.hypot(X[c * 3] - X[c * 3 - 3], X[c * 3 + 1] - X[c * 3 - 2], X[c * 3 + 2] - X[c * 3 - 1]); L[c] = len;
+        }
+      }
+      for (let i = 0, j = 0; i <= WIRE_S; i++) { const s = len * i / WIRE_S; while (j < c - 2 && L[j + 1] < s) j++; const u = clamp((s - L[j]) / Math.max(L[j + 1] - L[j], 1e-9), 0, 1); for (let x = 0; x < 3; x++) C[i * 3 + x] = X[j * 3 + x] + (X[j * 3 + 3 + x] - X[j * 3 + x]) * u; }
+    }
+    if (this.gap) for (let i = 1; i < WIRE_S; i++) CHEST.clear(_c.fromArray(C, i * 3), this.gap[i], _n.fromArray(this.C0, i * 3)).toArray(C, i * 3);
+    for (let i = 0; i <= WIRE_S; i++) { const a = Math.max(i - 1, 0) * 3, b = Math.min(i + 1, WIRE_S) * 3; _t.set(C[b] - C[a], C[b + 1] - C[a + 1], C[b + 2] - C[a + 2]).normalize().toArray(T, i * 3); }
+  }
+  // Fill M (from ring o, 12 numbers a ring) with the move of every ring since rest. The curve is carried along without twisting it from
+  // the first anchor on; each later anchor then adds the turn its bone makes about the line of the muscle, taken up over 3 cm or so where the path passes the joint.
+  update(M, o) {
+    this.trace(); const { C, T, C0, T0, P, k, twist, turn } = this, m = k.length;
+    this.frames.forEach((f, i) => turn[i].copy(spin(f)).multiply(this.undo[i]));
+    _t.fromArray(T0, 0).applyQuaternion(turn[0]); P[0].setFromUnitVectors(_t, _n.fromArray(T, 0)).multiply(turn[0]);
+    for (let i = 1; i <= WIRE_S; i++) {
+      _q1.setFromUnitVectors(_t.fromArray(T, i * 3 - 3), _n.fromArray(T, i * 3)); _q2.setFromUnitVectors(_t.fromArray(T0, i * 3), _n.fromArray(T0, i * 3 - 3));
+      P[i].copy(_q1).multiply(P[i - 1]).multiply(_q2);
+    }
+    for (let a = 0; a < m; a++) {
+      const i = Math.round(k[a] * WIRE_S), x = i * 3; _q3.copy(P[i]).conjugate().multiply(turn[a]); const d = _q3.x * T0[x] + _q3.y * T0[x + 1] + _q3.z * T0[x + 2];
+      twist[a] = 2 * Math.atan2(d, _q3.w) * smooth(0.12, 0.45, Math.hypot(d, _q3.w));   // unclear when the bone has swung right round: then none
+    }
+    for (let i = 0, a = 0; i <= WIRE_S; i++) {
+      const s = i / WIRE_S; while (a < m - 2 && s > k[a + 1]) a++;
+      const w = twist[a] + (twist[a + 1] - twist[a]) * smooth(-0.018, 0.018, (s - this.joint[a]) * this.rest);
+      _q1.copy(P[i]).multiply(_q2.setFromAxisAngle(_t.fromArray(T0, i * 3), w)); const e = _m4.makeRotationFromQuaternion(_q1.normalize()).elements, j = (o + i) * 12;
+      for (let r = 0; r < 3; r++) { M[j + r] = e[r]; M[j + 3 + r] = e[4 + r]; M[j + 6 + r] = e[8 + r]; }
+      this.place(M, j, i);
+    }
+    return this.girth();
+  }
+  place(M, j, i) { const { C, C0 } = this, x = C0[i * 3], y = C0[i * 3 + 1], z = C0[i * 3 + 2]; for (let r = 0; r < 3; r++) M[j + 9 + r] = C[i * 3 + r] - (M[j + r] * x + M[j + 3 + r] * y + M[j + 6 + r] * z); }
+  girth() { return clamp(Math.pow(this.rest / this.length, 0.55), 0.8, 1.38); }   // a shorter muscle is a thicker one
+}
+// The paths of a broad flat muscle lie side by side in order, so the way from one neighbour to the other shows how the sheet is turned at each ring.
+// (Turning each path by its bones instead would tear a wide sheet.) Fills M from ring o like Wire.update.
+function updateSheet(wires, M, o) {
+  const across = (w, i, T, A, B, out) => { const j = w.from[i] * 3; out.set(B[j] - A[j], B[j + 1] - A[j + 1], B[j + 2] - A[j + 2]); return out.addScaledVector(_t.fromArray(T, i * 3), -out.dot(_t)).normalize(); };
+  for (const w of wires) w.trace();
+  let girth = 0;
+  wires.forEach((w, q) => {
+    const a = wires[Math.max(q - 1, 0)], b = wires[Math.min(q + 1, wires.length - 1)];
+    if (!w.from) {   // rings where the neighbours run together say nothing: they borrow from the nearest one that does
+      const clear = []; for (let i = 0; i <= WIRE_S; i++) { _n.fromArray(b.C0, i * 3).sub(_c.fromArray(a.C0, i * 3)); const d = _n.length(), t = _n.dot(_t.fromArray(w.T0, i * 3)); if (d > 0.0015 && Math.abs(t) < 0.9 * d) clear.push(i); }
+      w.from = Array.from({ length: WIRE_S + 1 }, (_, i) => clear.reduce((x, c) => (Math.abs(c - i) < Math.abs(x - i) ? c : x), clear[0] ?? i));
+    }
+    for (let i = 0; i <= WIRE_S; i++) {
+      const j = (o + q * (WIRE_S + 1) + i) * 12, x = i * 3, { T, T0 } = w, u = across(w, i, T, a.C, b.C, _n), u0 = across(w, i, T0, a.C0, b.C0, _b);
+      const nx = T[x + 1] * u.z - T[x + 2] * u.y, ny = T[x + 2] * u.x - T[x] * u.z, nz = T[x] * u.y - T[x + 1] * u.x, mx = T0[x + 1] * u0.z - T0[x + 2] * u0.y, my = T0[x + 2] * u0.x - T0[x] * u0.z, mz = T0[x] * u0.y - T0[x + 1] * u0.x;
+      M[j] = T[x] * T0[x] + u.x * u0.x + nx * mx; M[j + 1] = T[x + 1] * T0[x] + u.y * u0.x + ny * mx; M[j + 2] = T[x + 2] * T0[x] + u.z * u0.x + nz * mx;
+      M[j + 3] = T[x] * T0[x + 1] + u.x * u0.y + nx * my; M[j + 4] = T[x + 1] * T0[x + 1] + u.y * u0.y + ny * my; M[j + 5] = T[x + 2] * T0[x + 1] + u.z * u0.y + nz * my;
+      M[j + 6] = T[x] * T0[x + 2] + u.x * u0.z + nx * mz; M[j + 7] = T[x + 1] * T0[x + 2] + u.y * u0.z + ny * mz; M[j + 8] = T[x + 2] * T0[x + 2] + u.z * u0.z + nz * mz;
+      w.place(M, j, i);
+    }
+    girth += w.girth();
+  });
+  return girth;
+}
+function softPart(h) {   // unpack one part, once for both sides
+  if (h.P) return h;
+  const n = h.nv, SOFT_BYTES = h.bytes, d = new Uint16Array(SOFT_BYTES, h.o, n * 3), P = h.P = new Float32Array(n * 3); for (let c = 0; c < 3; c++) for (let i = 0, a = 0; i < n; i++) { a = (a + d[c * n + i]) & 65535; P[i * 3 + c] = h.b[c] + a * h.s; }
+  const e = new Int16Array(SOFT_BYTES.slice(h.o + n * 6, h.o + n * 6 + h.ni * 2)), I = h.I = new Uint32Array(h.ni); for (let i = 0, a = 0; i < h.ni; i++) I[i] = a += e[i];
+  const at = h.o + n * 6 + h.ni * 2, col = c => { const u = new Uint8Array(SOFT_BYTES, at + c * n, n), v = new Uint8Array(n); for (let i = 0, a = 0; i < n; i++) v[i] = a = (a + u[i]) & 255; return v; }, [ls, gs, a0, as] = h.l;
+  h.uv = [col(0), col(1)].map(c => Float32Array.from(c, x => x * ls)); h.along = Float32Array.from(col(2), x => a0 + x * as); h.ten = col(3); h.grow = Float32Array.from(col(4), x => x * gs); h.bone = [col(5), col(6), col(7)]; h.share = [col(8), col(9), col(10)]; if (h.flat) h.uq = [col(11), col(12)]; h.width = Math.max(Math.max(...h.uv[0]), Math.max(...h.uv[1]));
+  return h;
+}
+// what carries each point: rings of the nearest path or two, and up to three bones, as a list of (place in the matrix table, weight)
+function softBind(h, wires) {
+  if (h.bind) return h.bind;
+  const n = h.nv, W = wires.length, R = WIRE_S + 1, start = new Uint32Array(n + 1), idx = [], wt = [];
+  for (let i = 0; i < n; i++) {
+    const x = h.P[i * 3], y = h.P[i * 3 + 1], z = h.P[i * 3 + 2]; let free = 1;
+    for (let c = 0; c < 3; c++) { const w = h.share[c][i] / 255; if (w > 0.004) { idx.push(W * R + h.bone[c][i]); wt.push(w); free -= w; } }
+    if (h.flat && free > 0.004) {   // a broad muscle: the two paths it lies between, at its place along them
+      const q = h.uq[1][i] / 255 * (W - 1), a = Math.min(Math.floor(q), W - 2);
+      for (const [k, w] of [[a, free * (a + 1 - q)], [a + 1, free * (q - a)]]) {
+        const s = wires[k].k, x = h.uq[0][i] / 255 * (s.length - 1), b = Math.min(Math.floor(x), s.length - 2), at = (s[b] + (s[b + 1] - s[b]) * (x - b)) * WIRE_S, j = Math.min(Math.floor(at), WIRE_S - 1), u = at - j;
+        if (w * (1 - u) > 0.004) { idx.push(k * R + j); wt.push(w * (1 - u)); } if (w * u > 0.004) { idx.push(k * R + j + 1); wt.push(w * u); }
+      }
+    } else if (W && free > 0.004) {
+      const near = wires.map((w, k) => {
+        const C = w.C0; let best = 1e9, at = 0;
+        for (let j = 0; j < WIRE_S; j++) { const a = j * 3, dx = C[a + 3] - C[a], dy = C[a + 4] - C[a + 1], dz = C[a + 5] - C[a + 2], u = clamp(((x - C[a]) * dx + (y - C[a + 1]) * dy + (z - C[a + 2]) * dz) / (dx * dx + dy * dy + dz * dz), 0, 1), e = (C[a] + dx * u - x) ** 2 + (C[a + 1] + dy * u - y) ** 2 + (C[a + 2] + dz * u - z) ** 2; if (e < best) { best = e; at = j + u; } }
+        return { k, at, d: Math.sqrt(best) + 1e-4 };
+      }).sort((a, b) => a.d - b.d);
+      const far = near[2]?.d ?? 1e9, use = near.slice(0, 2).map(q => ({ ...q, w: (1 / q.d) * (1 - q.d / far) + 1e-9 })), sum = use.reduce((a, q) => a + q.w, 0);
+      for (const q of use) { const w = free * q.w / sum, j = Math.min(Math.floor(q.at), WIRE_S - 1), u = q.at - j; if (w * (1 - u) > 0.004) { idx.push(q.k * R + j); wt.push(w * (1 - u)); } if (w * u > 0.004) { idx.push(q.k * R + j + 1); wt.push(w * u); } }
+    }
+    let t = 0; for (let j = start[i]; j < wt.length; j++) t += wt[j]; for (let j = start[i]; j < wt.length; j++) wt[j] /= t; start[i + 1] = wt.length;
+  }
+  return (h.bind = { start, idx: Uint16Array.from(idx), wt: Float32Array.from(wt) });
+}
+// how fast the two fibre labels change over the surface at each point; the labels then have half of that taken off, for the shader to add back
+function labelSlope(P, I, fib) {
+  const n = P.length / 3, U = new Float32Array(n * 3), W = new Float32Array(n * 3), A = new Float32Array(n);
+  for (let i = 0; i < I.length; i += 3) {
+    const a = I[i], b = I[i + 1], c = I[i + 2]; _t.fromArray(P, b * 3).sub(_c.fromArray(P, a * 3)); _n.fromArray(P, c * 3).sub(_c); _b.crossVectors(_t, _n); const d = _b.lengthSq(); if (d < 1e-18) continue;
+    const e = _n.clone().cross(_b), f = _b.clone().cross(_t), w = Math.sqrt(d);   // gradient of a label q = (qb - qa) * e + (qc - qa) * f, over d
+    [[U, 1], [W, 2]].forEach(([G, k]) => { const p = fib[b * 4 + k] - fib[a * 4 + k], q = fib[c * 4 + k] - fib[a * 4 + k], x = (e.x * p + f.x * q) / w, y = (e.y * p + f.y * q) / w, z = (e.z * p + f.z * q) / w; for (const v of [a, b, c]) { G[v * 3] += x; G[v * 3 + 1] += y; G[v * 3 + 2] += z; } });
+    A[a] += w; A[b] += w; A[c] += w;
+  }
+  for (let v = 0; v < n; v++) { const w = A[v] || 1; for (const [G, k] of [[U, 1], [W, 2]]) { let s = 0; for (let x = 0; x < 3; x++) { G[v * 3 + x] /= w; s += G[v * 3 + x] * P[v * 3 + x]; } fib[v * 4 + k] -= s / 2; } }
+  return [U, W];
+}
+class Soft {   // one muscle on one side, all its parts in one mesh
+  constructor(st, side, key = st.base, tissue = 'muscle') {   // key: which parts of 00-soft.js; midline parts belong to the right
+    const s = side === 'L' ? -1 : 1, parts = this.parts = SOFT_PARTS.get(key).filter(h => ownPart(h, side)).map(softPart), nv = parts.reduce((a, h) => a + h.nv, 0), ni = parts.reduce((a, h) => a + h.ni, 0);
+    const P = this.P = new Float32Array(nv * 3), I = new Uint32Array(ni), fib = new Float32Array(nv * 4), col = new Float32Array(nv * 3), tone = 0.86 + 0.28 * hashStr(st.base), belly = new THREE.Color(0x902a20), c = new THREE.Color();
+    let v = 0, t = 0, m = 0; this.runs = [];
+    parts.forEach((h, q) => {
+      const shade = tone * (1 + (parts.length > 1 ? 0.1 * (hashStr(st.base + q) - 0.5) : 0)), gap = clamp(h.width / 16, 0.0013, 0.0042);
+      for (let i = 0; i < h.nv; i++) {
+        const j = (v + i) * 3, k = (v + i) * 4; P[j] = h.P[i * 3] * s; P[j + 1] = h.P[i * 3 + 1]; P[j + 2] = h.P[i * 3 + 2];
+        fib[k] = h.along[i]; fib[k + 1] = h.uv[0][i] + q * 0.31; fib[k + 2] = h.uv[1][i]; fib[k + 3] = -gap;
+        c.copy(belly).multiplyScalar(shade).lerp(C_TENDON, h.ten[i] / 255).toArray(col, j);
+      }
+      for (let i = 0; i < h.ni; i += 3) { I[t + i] = v + h.I[i]; I[t + i + 1] = v + h.I[i + (s < 0 ? 2 : 1)]; I[t + i + 2] = v + h.I[i + (s < 0 ? 1 : 2)]; }
+      const wires = (h.w || []).map(w => new Wire(w, side, h.top)), bones = h.f.map(f => { const o = frameOf(f, side); o.updateMatrixWorld(true); return { o, undo: o.matrixWorld.clone().invert() }; }), size = wires.length * (WIRE_S + 1) + bones.length;
+      if (side === 'L') softBind(h, wires.map(w => ({ k: w.k, C0: Float32Array.from(w.C0, (x, i) => (i % 3 ? x : -x)) }))); else softBind(h, wires);
+      this.runs.push({ h, v, wires, bones, at: m }); v += h.nv; t += h.ni; m += size;
+    });
+    const g = this.geometry = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P.slice(), 3).setUsage(THREE.DynamicDrawUsage)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals();
+    const [U, V2] = labelSlope(P, I, fib); g.setAttribute('fibU', new THREE.BufferAttribute(U, 3)); g.setAttribute('fibV', new THREE.BufferAttribute(V2, 3)); g.setAttribute('rest', new THREE.BufferAttribute(P, 3));
+    this.N = g.attributes.normal.array.slice(); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); g.setAttribute('fib', new THREE.BufferAttribute(fib, 4)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); g.computeBoundingBox = g.computeBoundingSphere = () => {};   // kept by update()
+    this.M = new Float32Array(m * 12); this.last = new Float32Array(m * 12).fill(NaN);
+    this.mesh = new THREE.Mesh(g, matFor(st, tissue)); this.mesh.userData.sid = st.id; this.mesh.userData.region = st.region; this.mesh.matrixAutoUpdate = false; tissueRoot.add(this.mesh); SOFTS.push(this); this.update(true);
+  }
+  update(force = false) {
+    const { M, last } = this; let far = 0;
+    for (const r of this.runs) {
+      let b = 0; if (r.h.flat) b = updateSheet(r.wires, M, r.at); else r.wires.forEach((w, i) => { b += w.update(M, r.at + i * (WIRE_S + 1)); }); r.bulge = (r.wires.length ? b / r.wires.length : 1) * GIRTH.muscle;
+      r.bones.forEach(({ o, undo }, i) => { const e = _m4.multiplyMatrices(o.matrixWorld, undo).elements, j = (r.at + r.wires.length * (WIRE_S + 1) + i) * 12; for (let c = 0; c < 4; c++) for (let q = 0; q < 3; q++) M[j + c * 3 + q] = e[c * 4 + q]; });
+    }
+    if (!force) { for (let i = 0; i < M.length && far < 2e-6; i++) far = Math.max(far, Math.abs(M[i] - last[i])); if (far < 2e-6) return false; }
+    last.set(M); const g = this.geometry, op = g.attributes.position.array, on = g.attributes.normal.array, { P, N } = this; let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    for (const r of this.runs) {
+      const { start, idx, wt } = r.h.bind, grow = r.h.grow, k = r.bulge - 1, n = r.h.nv, o = r.at * 12;
+      for (let i = 0; i < n; i++) {
+        let a = 0, b = 0, c = 0, d = 0, e = 0, f = 0, p = 0, q = 0, s = 0, tx = 0, ty = 0, tz = 0;
+        for (let j = start[i]; j < start[i + 1]; j++) { const w = wt[j], m = o + idx[j] * 12; a += M[m] * w; b += M[m + 1] * w; c += M[m + 2] * w; d += M[m + 3] * w; e += M[m + 4] * w; f += M[m + 5] * w; p += M[m + 6] * w; q += M[m + 7] * w; s += M[m + 8] * w; tx += M[m + 9] * w; ty += M[m + 10] * w; tz += M[m + 11] * w; }
+        const v = (r.v + i) * 3, nx = N[v], ny = N[v + 1], nz = N[v + 2], h = grow[i] * k, x = P[v] + nx * h, y = P[v + 1] + ny * h, z = P[v + 2] + nz * h;
+        const X = a * x + d * y + p * z + tx, Y = b * x + e * y + q * z + ty, Z = c * x + f * y + s * z + tz; op[v] = X; op[v + 1] = Y; op[v + 2] = Z;
+        on[v] = a * nx + d * ny + p * nz; on[v + 1] = b * nx + e * ny + q * nz; on[v + 2] = c * nx + f * ny + s * nz;
+        if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y; if (Z < z0) z0 = Z; if (Z > z1) z1 = Z;
+      }
+    }
+    g.attributes.position.needsUpdate = g.attributes.normal.needsUpdate = true; g.boundingBox.min.set(x0, y0, z0); g.boundingBox.max.set(x1, y1, z1); g.boundingBox.getBoundingSphere(g.boundingSphere); return true;
+  }
+}
 
 // ─── 2.9 Muscles ──────────────────────────────────────────────────────────
-const C_TENDON = new THREE.Color(0xe6d9c6);
+const C_TENDON = new THREE.Color(0xd8c6a9);
+const drawn = (st, sw) => { if (!SOFT_PARTS.has(st.base)) return addSweepMesh(st, sw, 'muscle'); sw.struct = st; st.sweeps.push(sw); SWEEPS.push(sw); };   // a scanned muscle keeps its sweeps as lines of pull
 function bellyW(t, tp, td) { if (t <= tp || t >= 1 - td) return 0; const u = (t - tp) / (1 - tp - td); return Math.pow(Math.sin(Math.PI * u), 0.75); }
 for (const [base, M] of Object.entries(MUSCLES)) {
   for (const sd of SIDES) {
     const id = `${base}.${sd.k}`;
     const st = defStruct({ id, base, kind: 'muscle', layer: 'muscle', region: regionFor(M.region, sd.k), side: sd.k, info: M });
     const tone = 0.86 + 0.28 * hashStr(base);
-    const belly = new THREE.Color(0xa8291f).multiplyScalar(tone);
-    M.slips.forEach((sl, i) => {
+    const belly = new THREE.Color(0x902a20).multiplyScalar(tone);
+    (M.slips || []).forEach((sl, i) => {
       if (sl.sheet) {
         const cols = sl.sheet[0].map((_, j) => sl.sheet.map((row, r) => anchorAt(frameOf(sl.on[r], sd.k), V(row[j][0] * sd.s, row[j][1], row[j][2]))));
         const sw = new Sheet({
@@ -1465,7 +957,7 @@ for (const [base, M] of Object.entries(MUSCLES)) {
           fray: u => sl.fray * (0.5 + 0.35 * Math.sin(u * 13) + 0.15 * Math.sin(u * 29 + 1)),   // the lower edge frays out into the chest fascia
           colorAt: t => C_TENDON.clone().lerp(belly, smooth(-0.05, 0.07, t) * smooth(-0.02, 0.03, 1 - t)),
         });
-        sw.slip = sl; sw.slipIndex = i; addSweepMesh(st, sw, 'muscle'); return;
+        sw.slip = sl; sw.slipIndex = i; drawn(st, sw); return;
       }
       const anchors = sl.pts.map(p => mkAnchor(p, sd.k));
       const out = sl.out ? V(sl.out[0] * sd.s, sl.out[1], sl.out[2]) : null;
@@ -1481,131 +973,74 @@ for (const [base, M] of Object.entries(MUSCLES)) {
         },
       });
       sw.slip = sl; sw.slipIndex = i;
-      addSweepMesh(st, sw, 'muscle');
+      drawn(st, sw);
     });
+    if (SOFT_PARTS.has(base)) new Soft(st, sd.k);
   }
 }
-{ // diaphragm: a dome under the lungs
-  const st = defStruct({ id: 'diaphragm', base: 'diaphragm', kind: 'muscle', layer: 'muscle', region: 'thorax', side: 'C', info: DIAPHRAGM });
-  const g = new THREE.SphereGeometry(1, 36, 14, 0, Math.PI * 2, 0, 1.3);
-  const p = g.attributes.position;
-  for (let i = 0; i < p.count; i++) { const x = p.getX(i); p.setXYZ(i, x * 0.126, p.getY(i) * 0.06 + (x < 0 ? -x * 0.012 : 0), p.getZ(i) * 0.098); }
-  g.translate(0, 1.19, -0.008); g.computeVertexNormals();
-  const col = new Float32Array(p.count * 3);
-  for (let i = 0; i < p.count; i++) { const y = p.getY(i) - 1.19; const c = y > 0.045 ? C_TENDON : new THREE.Color(0xa52c28); col.set([c.r, c.g, c.b], i * 3); }
-  g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  attachMesh(FR.C.thorax, g, st, 'muscle');
+// ─── 2.9a Scanned parts that are not muscles ──────────────────────────────
+for (const sd of SIDES) { new Soft(STRUCT.get('skull'), sd.k, 'noseCartilage', 'cart'); for (let i = 1; i <= 10; i++) new Soft(STRUCT.get(`rib${i}.${sd.k}`), sd.k, 'costalCartilage' + i, 'cart'); }
+new Soft(boneStruct('hyoid', 'hyoid', BONES.hyoid, 'head', 'C'), 'R', 'hyoid', 'bone');
+new Soft(boneStruct('larynx', 'larynx', BONES.larynx, 'head', 'C', { layer: 'muscle' }), 'R', 'larynx', 'cart');   // shown with the soft tissue, not on the bare skeleton
+for (const sd of SIDES) {   // eyeball: size and place from the scan; white, iris and pupil are painted by the angle from the line of sight
+  const st = defStruct({ id: `eyeball.${sd.k}`, base: 'eyeball', kind: 'nerve', layer: 'nerve', also: ['muscle', 'skin'], region: 'head', side: sd.k, info: NERVES.eyeball });
+  const g = new THREE.SphereGeometry(1, 72, 60); g.rotateX(Math.PI / 2); const p = g.attributes.position, c = new Float32Array(p.count * 3), o = new THREE.Color(), iris = new THREE.Color(0x4a2f1b), rim = new THREE.Color(0x1d130c), white = new THREE.Color(0xe8e2d8), pink = new THREE.Color(0xc99a8c);
+  for (let i = 0; i < p.count; i++) {
+    const x = p.getX(i), y = p.getY(i), z = p.getZ(i), a = Math.acos(clamp(z, -1, 1)) / DEG, f = Math.atan2(y, x), streak = 0.75 + 0.5 * hashStr('i' + Math.round(f * 40)), lift = 1 + 0.085 * (1 - smooth(18, 32, a));   // the clear front window bulges a little
+    if (a < 10.5) o.set(0x050404); else if (a < 29) o.copy(iris).multiplyScalar(streak * (1.5 - 0.6 * smooth(11, 27, a))).lerp(rim, smooth(24, 29, a)); else o.copy(rim).lerp(white, smooth(28, 32, a)).lerp(pink, 0.5 * smooth(60, 120, a));
+    o.toArray(c, i * 3); p.setXYZ(i, x * lift, y * lift, z * lift);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.scale(0.0130, 0.0138, 0.0128); g.computeVertexNormals(); g.translate(sd.s * 0.0310, 1.6253, 0.0466); attachMesh(FR.C.head, g, st, 'eye');
+  attachMesh(FR.C.head, tint(ell(0.0034, 0.0027, 0.0025, V(sd.s * 0.0180, 1.6248, 0.0535), 12), 0xb5655c), st, 'eye');   // the pink flesh in the inner corner
 }
+new Soft(defStruct({ id: 'diaphragm', base: 'diaphragm', kind: 'muscle', layer: 'muscle', region: 'thorax', side: 'C', info: DIAPHRAGM }), 'R');   // a dome under the lungs, one mesh for both sides
 
 // ─── 2.10 Nerves ──────────────────────────────────────────────────────────
-const NERVE_PATHS = {
-  musculocutaneous: [['thorax', 0.143, 1.41, 0.012], ['hum', 0.188, 1.33, 0.012], ['hum', 0.198, 1.2, 0.022], ['hum', 0.205, 1.12, 0.02], ['rad', 0.215, 1.0, 0.002]],
-  axillary: [['thorax', 0.145, 1.398, -0.014], ['hum', 0.178, 1.36, -0.046], ['hum', 0.205, 1.352, -0.041], ['hum', 0.223, 1.33, -0.01]],
-  radial: [['thorax', 0.145, 1.398, -0.014], ['hum', 0.175, 1.335, -0.043], ['hum', 0.2, 1.245, -0.048], ['hum', 0.218, 1.175, -0.025], ['hum', 0.216, 1.12, 0.004], ['rad', 0.216, 1.0, -0.004], ['rad', 0.22, 0.9, -0.013], ['hand', 0.215, 0.835, -0.037]],
-  median: [['thorax', 0.14, 1.4, 0.008], ['hum', 0.176, 1.3, 0.006], ['hum', 0.183, 1.17, 0.016], ['hum', 0.188, 1.11, 0.018], ['elb', 0.19, 1.0, 0.012], ['elb', 0.193, 0.9, 0.002], ['hand', 0.196, 0.838, -0.013], ['hand', 0.205, 0.785, -0.016]],
-  ulnar: [['thorax', 0.138, 1.39, 0.002], ['hum', 0.168, 1.25, -0.012], ['hum', 0.159, 1.125, -0.045], ['elb', 0.172, 1.0, -0.002], ['elb', 0.176, 0.885, -0.012], ['hand', 0.181, 0.835, -0.014], ['hand', 0.177, 0.77, -0.02]],
-  phrenic: [['@C4', 0.03, 0, 0.02], ['thorax', 0.04, 1.45, 0.032], ['thorax', 0.048, 1.33, 0.05], ['thorax', 0.062, 1.215, 0.02]],
-  femoral: [['@L3', 0.035, 0, -0.005], ['pelvis', 0.07, 1.0, 0.02], ['pelvis', 0.088, 0.945, 0.064], ['fem', 0.098, 0.86, 0.062], ['fem', 0.098, 0.78, 0.057], ['fem', 0.072, 0.62, 0.036], ['tib', 0.069, 0.43, 0.0], ['tib', 0.069, 0.2, 0.0], ['foot2', 0.064, 0.07, 0.03]],
-  obturator: [['@L4', 0.03, 0, -0.005], ['pelvis', 0.05, 0.97, 0.0], ['pelvis', 0.045, 0.895, 0.042], ['fem', 0.06, 0.82, 0.03], ['fem', 0.072, 0.72, 0.012], ['fem', 0.07, 0.64, 0.004]],
-  sciatic: [['pelvis', 0.03, 0.985, -0.056], ['pelvis', 0.072, 0.925, -0.074], ['fem', 0.098, 0.86, -0.064], ['fem', 0.1, 0.7, -0.043], ['fem', 0.092, 0.57, -0.037]],
-  tibial: [['fem', 0.092, 0.57, -0.037], ['fem', 0.09, 0.52, -0.041], ['tib', 0.088, 0.45, -0.045], ['tib', 0.08, 0.3, -0.039], ['tib', 0.07, 0.11, -0.031], ['foot2', 0.068, 0.05, -0.022], ['foot2', 0.075, 0.018, 0.06]],
-  commonFibular: [['fem', 0.092, 0.57, -0.037], ['fem', 0.112, 0.52, -0.037], ['tib', 0.125, 0.455, -0.027], ['tib', 0.131, 0.425, -0.004], ['tib', 0.112, 0.3, 0.027], ['tib', 0.092, 0.12, 0.031], ['foot2', 0.078, 0.06, 0.07]],
-};
 function nerveStruct(id, base, side) {
   const N = NERVES[base];
   return defStruct({ id, base, kind: 'nerve', layer: 'nerve', region: regionFor(N.region, side), side, info: N });
 }
-for (const sd of SIDES) {
-  for (const [base, spec] of Object.entries(NERVE_PATHS)) {
-    const N = NERVES[base], st = nerveStruct(`${base}.${sd.k}`, base, sd.k);
-    const sw = new Sweep({ anchors: spec.map(p => mkAnchor(p, sd.k)), S: 40, R: 8, profile: t => { const r = N.r * (1 - 0.35 * t); return [r, r]; } });
-    addSweepMesh(st, sw, 'nerve');
-  }
-  // brachial plexus: 5 roots → 3 trunks → 6 divisions → 3 cords
-  const s = sd.s, st = nerveStruct(`brachialPlexus.${sd.k}`, 'brachialPlexus', sd.k);
-  const T = { UT: ['thorax', 0.07, 1.49, 0.002], MT: ['thorax', 0.072, 1.475, -0.006], LT: ['thorax', 0.07, 1.46, -0.012], LC: ['thorax', 0.143, 1.41, 0.012], PC: ['thorax', 0.145, 1.398, -0.014], MC: ['thorax', 0.138, 1.39, 0.002] };
-  const roots = { C5: ['@C5', 0.022, 0, -0.006], C6: ['@C6', 0.022, 0, -0.006], C7: ['@C7', 0.022, 0, -0.006], C8: ['@C7', 0.022, -0.009, -0.006], T1: ['@T1', 0.024, -0.006, -0.01] };
-  const links = [['C5', 'UT'], ['C6', 'UT'], ['C7', 'MT'], ['C8', 'LT'], ['T1', 'LT'], ['UT', 'LC'], ['UT', 'PC'], ['MT', 'LC'], ['MT', 'PC'], ['LT', 'PC'], ['LT', 'MC']];
-  for (const [a, b] of links) {
-    const A = roots[a] || T[a], B = T[b];
-    const pa = mkAnchor(A, sd.k), pb = mkAnchor(B, sd.k);
-    const wa = pa.getWorldPosition(V()), wb = pb.getWorldPosition(V());
-    const mid = anchorAt(FR.C.thorax, lerpV(wa, wb, 0.5).add(V(0, -0.006, roots[a] ? 0.004 : 0)));
-    const sw = new Sweep({ anchors: [pa, mid, pb], S: 14, R: 6, profile: () => [0.0026, 0.0026] });
-    addSweepMesh(st, sw, 'nerve', { region: 'ul' + sd.k });
-  }
+for (const [base, N] of Object.entries(NERVES)) if (SOFT_PARTS.has(base) && !N.central) for (const { k } of SIDES) new Soft(nerveStruct(`${base}.${k}`, base, k), k, base, 'nerve');   // laid between the scanned muscles by tools/bones/nerves.py
+function inCanal(id, dx = 0, i = 0) {   // a point in the middle of the canal behind a vertebral body, measured on the scan
+  const c = REAL_HEAD[VERT[id] ? 'vert.' + id : id].canal, f = VERT[id] ? VERT[id].pivot : pelvisF; return anchorAt(f, f.localToWorld(V(dx, c[i * 4 + 1], c[i * 4 + 2])));
 }
 { // spinal cord + cauda equina, brain
   const st = nerveStruct('spinalCord', 'spinalCord', 'C');
   const anchors = [anchorAt(FR.C.head, AO.clone().add(V(0, 0.05, -0.016)))];
-  const order = ['C1', 'C2', 'C3', 'C4', 'C5', 'C6', 'C7', 'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12', 'L1'];
-  for (const id of order) { const v = VERT[id]; anchors.push(anchorAt(v.pivot, v.pivot.localToWorld(V(0, v.hd + v.hb / 2, -(v.rb + v.rc * 0.85))))); }
+  const order = ['C1', 'C3', 'C4', 'C5', 'C6', 'C7', 'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9', 'T10', 'T11', 'T12', 'L1'];
+  for (const id of order) { anchors.push(inCanal(id)); }
   const sw = new Sweep({ anchors, S: 80, R: 10, profile: t => { const r = 0.0052 * (t > 0.92 ? 1 - (t - 0.92) * 6 : 1) * (t > 0.08 && t < 0.25 ? 1.12 : 1); return [r, r * 0.85]; } });
   addSweepMesh(st, sw, 'nerve', { region: 'thorax' });
   const lumb = ['L1', 'L2', 'L3', 'L4', 'L5'];
   for (const dx of [-0.0025, 0, 0.0025]) {
-    const an = lumb.map(id => { const v = VERT[id]; return anchorAt(v.pivot, v.pivot.localToWorld(V(dx, v.hd + v.hb / 2, -(v.rb + v.rc * 0.85)))); });
-    an.push(anchorAt(pelvisF, V(dx, 0.975, -0.075)));
+    const an = lumb.map(id => inCanal(id, dx)); an.push(inCanal('sacrum', dx, 0), inCanal('sacrum', dx, 1));
     addSweepMesh(st, new Sweep({ anchors: an, S: 24, R: 6, profile: () => [0.0016, 0.0016] }), 'nerve', { region: 'core' });
   }
   const br = nerveStruct('brain', 'brain', 'C');
-  attachMesh(FR.C.head, merge([
-    ell(0.066, 0.064, 0.085, AO.clone().add(V(0, 0.1, 0.006)), 28),
-    ell(0.046, 0.025, 0.03, AO.clone().add(V(0, 0.047, -0.05)), 16),
-    cyl(AO.clone().add(V(0, 0.065, -0.012)), AO.clone().add(V(0, 0.004, -0.018)), 0.012, 0.0085, 12),
-  ]), br, 'brain');
+st.brain = br;   // its shape comes with the vessels, 2.11
 }
 
 // ─── 2.11 Vessels ─────────────────────────────────────────────────────────
-const VESSEL_PATHS = {
-  subclavian: { pre: { L: [['thorax', 0.022, 1.402, 0.002]] }, pts: [['thorax', 0.03, 1.432, 0.022], ['thorax', 0.07, 1.468, 0.017], ['thorax', 0.115, 1.448, 0.006], ['thorax', 0.145, 1.405, 0.002]] },
-  brachialA: { pts: [['thorax', 0.145, 1.405, 0.002], ['hum', 0.178, 1.32, 0.01], ['hum', 0.185, 1.18, 0.02], ['hum', 0.19, 1.1, 0.024]] },
-  radialA: { pts: [['hum', 0.19, 1.1, 0.024], ['rad', 0.205, 1.02, 0.012], ['rad', 0.214, 0.92, 0.006], ['rad', 0.218, 0.875, -0.012], ['hand', 0.214, 0.83, -0.03]] },
-  ulnarA: { pts: [['hum', 0.19, 1.1, 0.024], ['elb', 0.18, 1.02, 0.012], ['elb', 0.174, 0.9, 0.002], ['hand', 0.18, 0.835, -0.012], ['hand', 0.198, 0.795, -0.008]] },
-  carotid: { pre: { L: [['thorax', 0.012, 1.402, 0.012]] }, pts: [['thorax', 0.024, 1.44, 0.03], ['@C6', 0.026, 0, 0.04], ['@C4', 0.028, 0, 0.042], ['@C2', 0.032, 0, 0.038], ['head', 0.034, 1.61, 0.03]] },
-  jugular: { pts: [['head', 0.042, 1.605, 0.005], ['@C3', 0.037, 0, 0.035], ['@C5', 0.037, 0, 0.04], ['thorax', 0.035, 1.45, 0.031], ['thorax', 0.02, 1.42, 0.036]] },
-  iliacA: { pts: [['@L4', 0.0, -0.005, 0.03], ['pelvis', 0.035, 1.0, 0.025], ['pelvis', 0.065, 0.965, 0.046], ['pelvis', 0.08, 0.935, 0.061]] },
-  femoralA: { pts: [['pelvis', 0.08, 0.935, 0.061], ['fem', 0.085, 0.86, 0.06], ['fem', 0.075, 0.75, 0.045], ['fem', 0.068, 0.64, 0.022], ['fem', 0.075, 0.56, -0.02]] },
-  poplitealA: { pts: [['fem', 0.075, 0.56, -0.02], ['fem', 0.086, 0.52, -0.035], ['tib', 0.088, 0.46, -0.039], ['tib', 0.09, 0.42, -0.03]] },
-  postTibialA: { pts: [['tib', 0.09, 0.42, -0.03], ['tib', 0.08, 0.3, -0.034], ['tib', 0.068, 0.12, -0.029], ['foot2', 0.066, 0.06, -0.019], ['foot2', 0.072, 0.02, 0.04]] },
-  antTibialA: { pts: [['tib', 0.09, 0.42, -0.03], ['tib', 0.106, 0.4, 0.0], ['tib', 0.1, 0.28, 0.023], ['tib', 0.085, 0.12, 0.031], ['foot2', 0.072, 0.065, 0.051], ['foot2', 0.068, 0.052, 0.09]] },
-  cephalic: { pts: [['hand', 0.212, 0.83, -0.043], ['rad', 0.223, 0.95, -0.002], ['hum', 0.22, 1.12, 0.025], ['hum', 0.215, 1.28, 0.035], ['thorax', 0.168, 1.42, 0.051], ['thorax', 0.14, 1.43, 0.02]] },
-  basilic: { pts: [['hand', 0.176, 0.83, -0.041], ['elb', 0.167, 0.96, -0.008], ['hum', 0.165, 1.12, 0.004], ['hum', 0.17, 1.25, 0.0], ['thorax', 0.148, 1.385, -0.004]] },
-  medianCubital: { pts: [['hum', 0.216, 1.09, 0.027], ['hum', 0.195, 1.104, 0.031], ['hum', 0.169, 1.12, 0.012]] },
-  greatSaphenous: { pts: [['foot2', 0.062, 0.075, 0.031], ['tib', 0.057, 0.2, 0.014], ['tib', 0.059, 0.4, -0.013], ['fem', 0.059, 0.5, -0.025], ['fem', 0.061, 0.7, 0.023], ['fem', 0.075, 0.86, 0.062], ['pelvis', 0.082, 0.925, 0.065]] },
-  femoralV: { pts: [['pelvis', 0.072, 0.932, 0.058], ['fem', 0.074, 0.85, 0.056], ['fem', 0.068, 0.75, 0.04], ['fem', 0.063, 0.64, 0.016], ['fem', 0.08, 0.56, -0.027], ['tib', 0.093, 0.46, -0.045], ['tib', 0.093, 0.42, -0.035]] },
-};
-const CENTRAL_VESSELS = {
-  aorta: [['thorax', 0.004, 1.3, 0.045], ['thorax', 0.0, 1.36, 0.046], ['thorax', 0.004, 1.396, 0.03], ['thorax', 0.02, 1.401, 0.0], ['thorax', 0.026, 1.385, -0.025], ['thorax', 0.024, 1.33, -0.033], ['thorax', 0.018, 1.22, -0.026], ['@L1', 0.008, 0, 0.032], ['@L3', 0.004, 0, 0.032], ['@L4', 0.0, -0.005, 0.03]],
-  brachiocephalic: [['thorax', 0.004, 1.396, 0.033], ['thorax', -0.012, 1.425, 0.033], ['thorax', -0.022, 1.44, 0.03]],
-  svc: [['thorax', -0.022, 1.425, 0.036], ['thorax', -0.02, 1.36, 0.036], ['thorax', -0.016, 1.32, 0.031]],
-  ivc: [['thorax', -0.012, 1.25, 0.02], ['thorax', -0.02, 1.2, 0.006], ['@L1', -0.023, 0, 0.032], ['@L3', -0.021, 0, 0.032], ['@L5', -0.012, 0, 0.032]],
-};
-function vesselStruct(id, base, side) {
-  const Vd = VESSELS[base];
-  return defStruct({ id, base, kind: Vd.kind, layer: Vd.kind, region: regionFor(Vd.region, side), side, info: Vd });
+// Course and width measured on the scan (tools/bones/vessels.py). A vessel that crosses a joint bends with it; one that stays on a single bone rides on it.
+function rigidGeo(key, side) {   // parts that move with one bone, as one plain shape
+  const s = side === 'L' ? -1 : 1, parts = (SOFT_PARTS.get(key) || []).filter(h => ownPart(h, side)).map(softPart); if (!parts.length) return null;
+  const nv = parts.reduce((a, h) => a + h.nv, 0), ni = parts.reduce((a, h) => a + h.ni, 0), P = new Float32Array(nv * 3), I = new Uint32Array(ni); let v = 0, t = 0;
+  for (const h of parts) { for (let i = 0; i < h.nv * 3; i += 3) { P[v * 3 + i] = h.P[i] * s; P[v * 3 + i + 1] = h.P[i + 1]; P[v * 3 + i + 2] = h.P[i + 2]; } for (let i = 0; i < h.ni; i += 3) { I[t + i] = v + h.I[i]; I[t + i + 1] = v + h.I[i + (s < 0 ? 2 : 1)]; I[t + i + 2] = v + h.I[i + (s < 0 ? 1 : 2)]; } v += h.nv; t += h.ni; }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P, 3)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals(); return g;
 }
-for (const sd of SIDES) {
-  for (const [base, spec] of Object.entries(VESSEL_PATHS)) {
-    const Vd = VESSELS[base], st = vesselStruct(`${base}.${sd.k}`, base, sd.k);
-    let pts = spec.pts;
-    if (spec.pre && spec.pre[sd.k]) pts = [...spec.pre[sd.k], ...pts];
-    if (base === 'carotid' && sd.k === 'R') pts = [['thorax', -0.022 * -1, 1.44, 0.03], ...pts.slice(1)];
-    const sw = new Sweep({ anchors: pts.map(p => mkAnchor(p, sd.k)), S: 40, R: 10, hollow: 0.28, profile: () => [Vd.r, Vd.r] });
-    addSweepMesh(st, sw, Vd.kind);
+for (const [base, Vd] of Object.entries(VESSELS)) {
+  if (!SOFT_PARTS.has(base)) continue;
+  for (const sd of Vd.central ? [{ k: 'C' }] : SIDES) {
+    const st = defStruct({ id: Vd.central ? base : `${base}.${sd.k}`, base, kind: Vd.kind, layer: Vd.kind, region: regionFor(Vd.region, sd.k), side: sd.k, info: Vd }), tissue = base === 'heart' ? 'heart' : Vd.colour || Vd.kind;
+    for (const side of Vd.central ? ['R', 'L'] : [sd.k]) {
+      const parts = SOFT_PARTS.get(base).filter(h => ownPart(h, side)); if (!parts.length) continue;
+      if (parts.some(h => h.w || new Set(h.f).size > 1)) new Soft(st, side, base, tissue); else attachMesh(frameOf(parts[0].f[0], side), rigidGeo(base, side), st, tissue);
+    }
   }
 }
-for (const [base, pts] of Object.entries(CENTRAL_VESSELS)) {
-  const Vd = VESSELS[base], st = vesselStruct(base, base, 'C');
-  const sw = new Sweep({ anchors: pts.map(p => mkAnchor(p, 'C')), S: 60, R: 14, hollow: 0.22, profile: t => { const r = Vd.r * (base === 'aorta' ? 1.1 - 0.3 * t : 1); return [r, r]; } });
-  addSweepMesh(st, sw, Vd.kind, { region: base === 'ivc' ? 'core' : 'thorax' });
-}
-{ // heart
-  const st = vesselStruct('heart', 'heart', 'C');
-  const g1 = ell(0.047, 0.06, 0.041, V(0, 0, 0), 24); g1.rotateX(-0.35); g1.rotateZ(0.55); g1.translate(0.02, 1.29, 0.036);
-  const g2 = ell(0.04, 0.028, 0.03, V(-0.006, 1.335, 0.022), 16);
-  const g3 = ell(0.012, 0.01, 0.014, V(0.03, 1.33, 0.05), 10);
-  attachMesh(FR.C.thorax, merge([g1, g2, g3]), st, 'heart');
+for (const side of ['R', 'L']) {   // brain: folded surface, stem and cerebellum; the white matter shows in a cut
+  const st = STRUCT.get('brain');
+  for (const [key, tissue] of [['brain', 'brain'], ['cerebellum', 'brain'], ['brainStem', 'white'], ['whiteMatter', 'whiteIn'], ['callosum', 'whiteIn']]) { const g = rigidGeo(key, side); if (g) attachMesh(FR.C.head, g, st, tissue); }
 }
 
 // ─── 2.12 Skin envelope (Layer 0) ─────────────────────────────────────────
@@ -1614,6 +1049,7 @@ const SKIN_ST = defStruct({ id: 'skin', base: 'skin', kind: 'skin', layer: 'skin
 // weighted. It is cut into six pieces by body region, so each region can fade by itself; the pieces share their vertices.
 // The work happens only while some of the skin can be seen (SKIN_MESH.dirty waits until then).
 const SKIN_MESH = { dirty: true, girth: -1 };
+new Soft(SKIN_ST, 'R', 'eyebrow', 'brow');
 {
   const h = SKIN_HEAD, n = h.nv, bytes = await unpack(SKIN_DATA), d = new Uint16Array(bytes, 0, n * 3), P = new Float32Array(n * 3);
   for (let c = 0; c < 3; c++) for (let i = 0, a = 0; i < n; i++) { a = (a + d[c * n + i]) & 65535; P[i * 3 + c] = h.b[c] + a * h.s; }   // stored as differences

@@ -1,5 +1,5 @@
 // Ad-hoc look: node shot.mjs <WxH> <name> "<js to run after boot>" [settle ms]
-import { Browser, sleep } from 'file:///C:/Users/adity/.claude/skills/art-director/taste/scripts/lib/cdp.mjs';
+import { Browser, sleep } from './tools/cdp.mjs';
 import { mkdirSync } from 'node:fs';
 const [size = '1440x900', name = 'look', js = '', settle = '2500'] = process.argv.slice(2);
 const [w, h] = size.split('x').map(Number);
