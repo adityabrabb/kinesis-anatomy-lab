@@ -32,7 +32,7 @@ function insideBone(st) {   // spongy bone and marrow, made when a cut is opened
   const shell = st.meshes.find(m => m.material.userData.tissue === TISSUE.bone); if (!shell) return;   // not a rib's cartilage, which hangs from another frame
   for (const [part, key] of [['spongy', 'spongy'], ['marrow', 'marrowY']]) {
     const g = realBone(`${st.id}#${part}`); if (!g) continue;
-    const m = ride(shell.parent, g, st, key); m.userData.bbox = g.boundingBox; st.meshes.push(m);
+    const m = ride(shell.parent, g, st, key); m.updateMatrixWorld(); m.userData.bbox = g.boundingBox; st.meshes.push(m);
   }
 }
 
@@ -242,7 +242,7 @@ float kCell(vec3 p) {
 }`)
       .replace('#include <clipping_planes_fragment>', `
 #ifdef DOUBLE_SIDED
-if (uCapOn > 0.5 && dot(uCut.xyz, vWPos) + uCut.w < 0.0) discard;   // the half that was cut away
+if (uCapOn > 0.5 && dot(uCut.xyz, vWPos) + uCut.w < 0.0 && vFib.w > -5.0) discard;   // the half that was cut away; the cut faces are marked with -9
 #endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 // surface micro-detail: a height field, kept as its slope on screen (kG, metres per pixel), and albedo shading that follows it
@@ -1095,10 +1095,13 @@ new Soft(SKIN_ST, 'R', 'eyebrow', 'brow');
   Object.assign(SKIN_MESH, { whole, scan: P.slice(), out: whole.attributes.normal.array.slice(), pos, nor, box: new THREE.Box3(), ball: new THREE.Sphere(),
     bone: new Uint8Array(bytes, end, n * 4), weight: new Uint8Array(bytes, end + n * 4, n * 4), fat: new Uint8Array(bytes, end + n * 8, n),
     frames: h.bones.map(b => frameOf[b]), undo: h.rest.map(m => new THREE.Matrix4().fromArray(m).invert()), mats: new Float32Array(h.bones.length * 12) });
-  for (const [name, start, count] of h.parts) {
-    const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setIndex(new THREE.BufferAttribute(I.slice(start, start + count), 1));
+  const parts = h.parts.map(([name, start, count]) => [name, I.slice(start, start + count)]), trunk = parts.find(p => p[0] === 'trunk')[1];
+  // The skin of a leg ends at the fold of the buttock. Its hem, the hip on the same side, closes it when the leg is cut higher up.
+  for (const [name, s] of [['llR', -1], ['llL', 1]]) parts.push([name, trunk.filter((_, i) => { const t = i - i % 3; return [0, 1, 2].every(c => P[trunk[t + c] * 3] * s > -1e-4 && P[trunk[t + c] * 3 + 1] < 1); }), true]);
+  for (const [name, index, hem] of parts) {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', pos); g.setAttribute('normal', nor); g.setIndex(new THREE.BufferAttribute(index, 1));
     g.boundingBox = SKIN_MESH.box; g.boundingSphere = SKIN_MESH.ball; g.computeBoundingBox = g.computeBoundingSphere = () => {};   // shared, kept by poseSkin()
-    const m = new THREE.Mesh(g, matFor(SKIN_ST, 'skin')); m.userData.sid = 'skin'; m.userData.region = name; m.matrixAutoUpdate = false;
+    const m = new THREE.Mesh(g, matFor(SKIN_ST, 'skin')); m.userData.sid = 'skin'; m.userData.region = name; m.userData.hem = hem; m.matrixAutoUpdate = false;
     if (name === 'trunk') m.userData.regionFn = p => (p.y > 1.2 ? 'thorax' : 'core');
     tissueRoot.add(m);
   }

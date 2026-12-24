@@ -451,13 +451,15 @@ function computeAdj(st) {
 function targetFor(st, mesh) {
   if (!LAYER_ON[st.layer] && !st.also?.some(l => LAYER_ON[l])) return { o: 0 };   // the eyes show with more than one layer
   if (st.info?.cover && NAV.level < 3 && st.id !== NAV.sel) return { o: 0 };
+  if (mesh.userData.hem && NAV.level < 3) return { o: 0 };
   const L = NAV.level, base = st.kind === 'skin' ? SKIN_OPACITY : 1, inReg = regionMatch(mesh, st, NAV.region);
-  if (L === 0) return { o: base, pick: true };
-  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05), pick: inReg };
+  const solid = base > 0.12;   // a fainter skin lets clicks through
+  if (L === 0) return { o: base, pick: solid };
+  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05), pick: inReg && solid };
   if (L === 2) {
     if (st.id === NAV.sel) return { o: st.kind === 'skin' ? Math.max(0.55, base) : 1, pick: true, sel: true };
-    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : 0.2, wire: OPTS.wire, pick: true };
-    return { o: inReg ? (st.kind === 'skin' ? Math.min(base, 0.06) : 0.06) : 0, pick: false };
+    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(5 / NAV.adj.size, 0.06, 0.2), wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
+    return { o: inReg ? Math.min(base, 0.04) : 0, pick: false };
   }
   if (st.id === NAV.sel) return { o: 1, pick: true, sel: true };
   const near = inReg || NAV.adj.has(st.id);
@@ -469,11 +471,11 @@ function applyVisibility() {
     if (NAV.level === 3) insideBone(st);
     for (const m of st.meshes) {
       const t = targetFor(st, m), ud = m.material.userData;
-      ud.target = t.o; ud.pick = !!t.pick && t.o > 0.12; ud.sel = !!t.sel; ud.wire = !!t.wire;
+      ud.target = t.o; ud.pick = !!t.pick; ud.sel = !!t.sel; ud.wire = !!t.wire;
     }
     for (const m of st.innerMeshes) m.visible = NAV.level === 3 && LAYER_ON[st.layer];
   }
-  CAP_ON.value = NAV.level === 3 ? 1 : 0;
+  CAP_ON.value = NAV.level === 3 ? 1 : 0; FACES_DIRTY = NAV.level === 3;
   rulerGroup.visible = OPTS.ruler && NAV.level === 0;
   planesGroup.visible = OPTS.planes;
 }
@@ -563,9 +565,52 @@ function startSection(o = {}) {
     tweenCamera(S.point.clone().addScaledVector(dir, dist), S.point, 24, 1.1);
   }
 }
+// The cut faces. Every structure on the cut gets a flat face: its outline there, filled. Seen from the cut the face shows its back, which the
+// tissue shader paints as cut tissue. Where scanned shapes overlap, the finer structure lies on top. Around a limb the skin's face stands for
+// the fat; it lies deeper, which leaves the muscles in relief and the vessels open. An outline that is not closed is left out.
+const FACES = new THREE.Group(), FACE_DEPTH = { artery: 0.0001, vein: 0.0001, nerve: 0.0001, bone: 0.0003, muscle: 0.0005, skin: 0.003 }; let FACES_DIRTY = false; scene.add(FACES);
+function outlines(mesh, n, w) {   // closed outlines of a mesh on the plane n.p = w, in world space
+  const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index?.array, N = P.length / 3, M = mesh.matrixWorld.elements, loops = []; if (!I) return loops;
+  const D = new Float32Array(N), at = i => V().fromArray(P, i * 3).applyMatrix4(mesh.matrixWorld), key = (i, j) => Math.min(i, j) * N + Math.max(i, j), next = new Map();
+  const a = n.x * M[0] + n.y * M[1] + n.z * M[2], b = n.x * M[4] + n.y * M[5] + n.z * M[6], c = n.x * M[8] + n.y * M[9] + n.z * M[10], d = n.x * M[12] + n.y * M[13] + n.z * M[14] - w;
+  for (let i = 0; i < N; i++) D[i] = a * P[i * 3] + b * P[i * 3 + 1] + c * P[i * 3 + 2] + d;
+  for (let t = 0; t < I.length; t += 3) {   // a triangle on the plane links the edge where the outline enters it to the edge where it leaves
+    const i = I[t], j = I[t + 1], k = I[t + 2], x = D[i] > 0, y = D[j] > 0, z = D[k] > 0; if (x === y && y === z) continue;
+    next.set(x && !y ? key(i, j) : y && !z ? key(j, k) : key(k, i), !x && y ? key(i, j) : !y && z ? key(j, k) : key(k, i));
+  }
+  while (next.size) {
+    const start = next.keys().next().value, loop = []; let e = start;
+    while (next.has(e)) { const i = Math.floor(e / N), j = e % N; loop.push(at(i).lerp(at(j), D[i] / (D[i] - D[j]))); const q = next.get(e); next.delete(e); e = q; }
+    if (e === start && loop.length > 2) loops.push(loop);
+  }
+  return loops;
+}
+function cutFace(mesh, n, w, around) {   // the outlines filled, less the holes in them (the inside of a vessel); around: only the outline about this point
+  const turn = new THREE.Quaternion().setFromUnitVectors(n, V(0, 0, 1)), pts = [], ix = [];
+  const loops = outlines(mesh, n, w).map(world => { const flat = world.map(p => { const q = p.clone().applyQuaternion(turn); return new THREE.Vector2(q.x, q.y); }); return { world, flat, area: THREE.ShapeUtils.area(flat), holes: [] }; });
+  const within = (p, L) => { let r = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) if (L[i].y > p.y !== L[j].y > p.y && p.x < (L[j].x - L[i].x) * (p.y - L[i].y) / (L[j].y - L[i].y) + L[i].x) r = !r; return r; };
+  const out = Math.sign(loops.reduce((a, l) => (Math.abs(l.area) > Math.abs(a) ? l.area : a), 0)), outer = loops.filter(l => l.area * out > 0);   // holes run the other way round than the largest outline
+  for (const l of loops) { if (l.area * out < 0) outer.find(o => within(l.flat[0], o.flat))?.holes.push(l); if (l.area * out > 0 === l.area < 0) { l.flat.reverse(); l.world.reverse(); } }
+  const c = around?.clone().applyQuaternion(turn);
+  for (const o of outer) {
+    if (c && !within(c, o.flat)) continue;
+    for (const [a, b, c] of THREE.ShapeUtils.triangulateShape(o.flat, o.holes.map(h => h.flat))) ix.push(a + pts.length, b + pts.length, c + pts.length);
+    pts.push(...o.world, ...o.holes.flatMap(h => h.world));
+  }
+  if (!ix.length) return null;
+  const g = new THREE.BufferGeometry().setFromPoints(pts); g.setAttribute('fib', new THREE.BufferAttribute(new Float32Array(pts.length * 4).fill(-9), 4)); g.setIndex(ix); return new THREE.Mesh(g, mesh.material);
+}
+function clearFaces() { for (const f of FACES.children) f.geometry.dispose(); FACES.clear(); FACES_DIRTY = false; }
+function updateFaces() {
+  clearFaces(); poseSkin(true); const { normal: n, point: p } = NAV.section, limb = /^[ul]l[RL]$/.test(NAV.region);
+  for (const st of STRUCT.values()) for (const m of st.meshes) {
+    if (!m.visible || m.material.userData.target < 0.5 || (st.kind === 'skin' && !limb) || !meshBox(m, _box2).intersectsPlane(clipPlane)) continue;
+    const f = cutFace(m, n, p.dot(n) + (m.userData.inner ? 0.0002 : FACE_DEPTH[st.kind]), st.kind === 'skin' ? p : null); if (f) FACES.add(f);
+  }
+}
 function updateSectionPlane(fresh = false) {
   const S = NAV.section; if (!S) return;
-  aoPass.dirty = true;
+  aoPass.dirty = FACES_DIRTY = true;
   let n = S.orient === 'axial' ? V(0, 1, 0) : S.orient === 'sagittal' ? V(1, 0, 0) : S.orient === 'coronal' ? V(0, 0, 1) : S.axis.clone();
   let mn = Infinity, mx = -Infinity;
   for (const p of S.pts) { const d = p.clone().sub(S.center).dot(n); mn = Math.min(mn, d); mx = Math.max(mx, d); }
@@ -574,7 +619,7 @@ function updateSectionPlane(fresh = false) {
   // keep the half away from the viewer; for near-vertical cuts keep the lower half so the slice is seen from above
   if (fresh || !S.sign) S.sign = Math.abs(n.y) > 0.5 ? (n.y > 0 ? -1 : 1) : (n.dot(camera.position.clone().sub(p)) > 0 ? -1 : 1);
   n.multiplyScalar(S.sign);
-  clipPlane.setFromNormalAndCoplanarPoint(n, p); CUT.value.set(n.x, n.y, n.z, clipPlane.constant);
+  clipPlane.setFromNormalAndCoplanarPoint(n, p); CUT.value.set(n.x, n.y, n.z, clipPlane.constant - 0.0006);   // just under the cut faces of everything but skin
   let rad = 0; for (const q of S.pts) rad = Math.max(rad, q.clone().sub(p).projectOnPlane(n).length());
   Object.assign(S, { normal: n, point: p, half, radius: Math.min(rad, 0.25) });
   const size = Math.max(0.12, S.radius * 4.2);
@@ -591,7 +636,7 @@ function updateSectionPlane(fresh = false) {
 function exitSection() {
   aoPass.dirty = true;
   if (NAV.level !== 3 && !NAV.section) return;
-  NAV.section = null; clipPlane.set(V(0, -1, 0), 1000); sectionViz.visible = false; CAP_ON.value = 0;
+  NAV.section = null; clipPlane.set(V(0, -1, 0), 1000); sectionViz.visible = false; CAP_ON.value = 0; clearFaces();
   if (SAVED_LAYERS.v) { Object.assign(LAYER_ON, SAVED_LAYERS.v); SAVED_LAYERS.v = null; renderLayers(); }
   if (NAV.level === 3) NAV.level = 2;
 }
@@ -1428,6 +1473,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) { updateSectionPlane(); const n = $('#secCount'); if (n) n.textContent = NAV.sliceList.length; } }
   settleSoft();
+  if (FACES_DIRTY && NAV.section) updateFaces();
   if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
