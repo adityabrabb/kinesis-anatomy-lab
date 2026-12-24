@@ -1,12 +1,12 @@
 # Kinesis Anatomy Lab
 
-A human body you can take apart in the browser: click a part to isolate it, click again to cut it open, or bend a joint and read the forces in the muscles that hold it.
+A human body you can take apart in the browser: click a part to look closer, cut it open, or bend its joint and see how hard the muscles work to hold it.
 
 **Live:** https://kinesis-anatomy-lab.vercel.app
 
 - **Layers:** skin, skeleton, muscles, nerves, arteries and veins
-- **Three steps in:** body → region → structure → cross-section, with muscle bundles, compact bone, marrow and fat on the cut face
-- **Joint lab:** move any joint and see the lever class, the moment arms and the torque balance τ = r·F·sin θ, worked out live from the muscle paths
+- **Look closer:** body → region → part, and **See inside** cuts it open, with muscle bundles, compact bone, marrow and fat on the cut face
+- **Move a joint:** sliders bend any joint and tell how hard its muscles pull; **Show the numbers** adds the lever class, the moment arms and the torque balance τ = r·F·sin θ, worked out live from the muscle paths
 - **Guided lessons:** levers, tiptoe, text neck, lifting, single-leg stance, the brachial plexus, the thigh in cross-section, the sarcomere
 - **Keyboard:** Tab to the model, arrow keys turn it, + and − zoom, Esc goes back, / searches
 

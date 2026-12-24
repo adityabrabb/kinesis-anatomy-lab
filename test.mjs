@@ -27,8 +27,8 @@ if (ok) {
   await click(pt.x, pt.y); await shot('1-region'); console.log('after region click', await state());
   pt = await p.eval(`window.__kinesis.project('biceps.R', 0.55)`);
   await click(pt.x, pt.y); await shot('2-structure'); console.log('after structure click', await state());
-  await sleep(600); pt = await p.eval(`window.__kinesis.project('biceps.R', 0.55)`);
-  await click(pt.x, pt.y); await shot('3-section'); console.log('after second click', await state());
+  pt = await p.eval(`(() => { const r = [...document.querySelectorAll('[data-do=cut]')].find(e => e.offsetWidth).getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await click(pt.x, pt.y); await shot('3-section'); console.log('after See inside', await state());
   await p.eval(`window.__kinesis.startLesson('elbow3')`); await sleep(2500); await shot('4-elbow-lesson'); console.log('elbow lesson', await state());
   await p.eval(`window.__kinesis.startLesson('tiptoe')`); await sleep(2000);
   console.log('tiptoe', await state());
@@ -38,7 +38,7 @@ if (ok) {
   await p.eval(`window.__kinesis.startLesson('xsec')`); await sleep(3000); await shot('7-thigh-xsec'); console.log('xsec', await state());
   await p.eval(`window.__kinesis.startLesson('neck')`); await sleep(800); await p.eval(`document.getElementById('lNext').click()`); await sleep(2200); console.log('neck 45', await state());
   await p.eval(`window.__kinesis.startLesson('plexus')`); await sleep(2500); await shot('8-plexus'); console.log('plexus', await state());
-  await p.eval(`document.getElementById('lExit').click(); window.__kinesis.API.reset();`); await sleep(1500);
+  await p.eval(`document.getElementById('lExit').click();`); await sleep(1500);
   await p.eval(`window.__kinesis.API.joint('shoulder','R',{dof:'abd',load:2}); window.__kinesis.API.pose('R','shoulder',{abd:90},0);`); await sleep(500); console.log('shoulder abd 90 2kg', await state());
 }
 console.log('page errors:', p.consoleErrors);
