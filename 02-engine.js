@@ -55,7 +55,7 @@ scene.environmentIntensity = 0.62;
 {
   const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
   const g = x.createRadialGradient(256, 210, 10, 256, 260, 380);
-  g.addColorStop(0, '#2a2b31'); g.addColorStop(0.45, '#17171b'); g.addColorStop(1, '#09090b');
+  g.addColorStop(0, '#2c3138'); g.addColorStop(0.45, '#171a1f'); g.addColorStop(1, '#0b0d10');
   x.fillStyle = g; x.fillRect(0, 0, 512, 512);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scene.background = t;
 }
@@ -69,7 +69,7 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.085;
 controls.minDistance = 0.1;
 controls.maxDistance = 9;
-controls.zoomToCursor = true;
+controls.zoomToCursor = true;   // for a pinch; the wheel has its own glide in 03-app.js
 controls.update();
 
 scene.add(new THREE.HemisphereLight(0xe4e9f2, 0x2a2119, 0.62));
@@ -83,15 +83,15 @@ const rimLight = new THREE.DirectionalLight(0xffffff, 0.85); rimLight.position.s
 const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labels') });
 
 // floor: polar grid (a measuring stage, 10 cm rings) and a soft contact shadow under the feet
+const floor = new THREE.PolarGridHelper(1.2, 12, 12, 64, 0x30353c, 0x20242a);
+floor.material.transparent = true; floor.position.y = -0.001; scene.add(floor);
 {
-  const grid = new THREE.PolarGridHelper(1.2, 12, 12, 64, 0x2a2a30, 0x1d1d22);
-  grid.position.y = -0.001; scene.add(grid);
   const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
   const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
   g.addColorStop(0, 'rgba(0,0,0,0.75)'); g.addColorStop(0.4, 'rgba(0,0,0,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)');
   x.fillStyle = g; x.fillRect(0, 0, 256, 256);
   const sh = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.42), new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), transparent: true, depthWrite: false }));
-  sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.0005, 0.02); sh.renderOrder = -1; sh.userData.noAO = true; scene.add(sh);
+  sh.rotation.x = -Math.PI / 2; sh.position.set(0, 0.0005, 0.02); sh.renderOrder = -1; floor.add(sh); floor.userData.shadow = sh.material;
 }
 
 // ─── Post: ambient occlusion (contact shadow in every groove), then tone mapping ─
@@ -103,7 +103,7 @@ const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labe
 // (A composer's copies through multisampled float targets cost more than the AO itself on integrated GPUs.)
 class TissueAOPass extends GTAOPass {
   compute(renderer) {   // depth + normals pre-pass → GTAO → Poisson denoise, into the pass's own targets
-    if (!this.enabled || !(this.cameraMoved() || this.dirty)) return;
+    if (!this.enabled || !this.dirty) return;
     this.dirty = false;
     const bg = this.scene.background; this.scene.background = null;   // the override material would turn the backdrop into a solid quad
     this.overrideVisibility();
@@ -124,17 +124,12 @@ class TissueAOPass extends GTAOPass {
   }
   constructor(...a) { super(...a); this.dirty = true; this._camSig = new Float32Array(32); }
   setSize(w, h) { const k = 1 / Math.max(1, renderer.getPixelRatio()); super.setSize(Math.ceil(w * k), Math.ceil(h * k)); this.dirty = true; }
-  overrideVisibility() {
-    const cache = this._visibilityCache;
-    this.scene.traverse(o => {
-      cache.set(o, o.visible);
-      if (o.isPoints || o.isLine || o.isSprite || o.userData.noAO) { o.visible = false; return; }
-      if (o.isMesh) {
-        const m = o.material;   // override materials ignore material.visible: hide pick proxies, ghosts and overlays by hand
-        if (!m || !m.visible || !m.colorWrite || m.isMeshBasicMaterial || m.isShaderMaterial || m.wireframe || !m.depthWrite || m.opacity < 0.5) o.visible = false;
-      }
-    });
+  overrideVisibility() {   // the override material ignores material.visible, so the floor and all tissue that is not solid are hidden by hand
+    const hide = o => { if (o.visible) { this._visibilityCache.set(o, true); o.visible = false; } };
+    hide(floor);
+    for (const st of STRUCT.values()) for (const o of st.meshes) { const m = o.material; if (!m.visible || !m.depthWrite || m.wireframe) hide(o); }
   }
+  restoreVisibility() { for (const o of this._visibilityCache.keys()) o.visible = true; this._visibilityCache.clear(); }
   cameraMoved() {
     const a = this.camera.matrixWorld.elements, b = this.camera.projectionMatrix.elements, s = this._camSig; let moved = false;
     for (let i = 0; i < 16; i++) {
@@ -536,6 +531,7 @@ const STRUCT = new Map();       // id → structure record
 const SWEEPS = [];
 const tissueRoot = new THREE.Group(); tissueRoot.name = 'soft-tissue'; scene.add(tissueRoot);
 const body = new THREE.Group(); body.name = 'body'; scene.add(body);
+const skinRoot = new THREE.Group(); scene.add(skinRoot);
 function defStruct(o) {
   const st = Object.assign({ meshes: [], mats: [], sweeps: [], innerMeshes: [] }, o);
   STRUCT.set(st.id, st); return st;
@@ -579,10 +575,11 @@ function pivot(name, parent, wp, absTiltX = 0) {
   parent.add(g); g.updateMatrixWorld(true);
   return g;
 }
-function anchorAt(frame, wp) {
-  frame.updateMatrixWorld(true);
-  const o = new THREE.Object3D(); o.position.copy(frame.worldToLocal(wp.clone())); frame.add(o); o.updateMatrixWorld(true); return o;
+class Anchor {   // a point fixed to a frame. There are some 1700, so they stay out of the scene, which is walked on every draw
+  constructor(parent, position) { this.parent = parent; this.position = position; }
+  getWorldPosition(out) { return out.copy(this.position).applyMatrix4(this.parent.matrixWorld); }
 }
+function anchorAt(frame, wp) { frame.updateMatrixWorld(true); return new Anchor(frame, frame.worldToLocal(wp.clone())); }
 function frameOf(name, side) { return FR[side]?.[name] || FR.C[name]; }
 function mkAnchor(spec, side) {
   const s = side === 'R' ? -1 : 1, [f, x, y, z] = spec;
@@ -1103,7 +1100,7 @@ new Soft(SKIN_ST, 'R', 'eyebrow', 'brow');
     g.boundingBox = SKIN_MESH.box; g.boundingSphere = SKIN_MESH.ball; g.computeBoundingBox = g.computeBoundingSphere = () => {};   // shared, kept by poseSkin()
     const m = new THREE.Mesh(g, matFor(SKIN_ST, 'skin')); m.userData.sid = 'skin'; m.userData.region = name; m.userData.hem = hem; m.matrixAutoUpdate = false;
     if (name === 'trunk') m.userData.regionFn = p => (p.y > 1.2 ? 'thorax' : 'core');
-    tissueRoot.add(m);
+    skinRoot.add(m);
   }
 }
 // Round the shoulders and hips, blending between bones folds the skin over itself once the limb leaves its rest position.
@@ -1148,12 +1145,16 @@ function poseSkin(force = false) {
     K.whole.computeVertexNormals();
   }
   K.frames.forEach((f, b) => { const e = m.multiplyMatrices(f.matrixWorld, K.undo[b]).elements; for (let c = 0; c < 4; c++) for (let r = 0; r < 3; r++) M[b * 12 + c * 3 + r] = e[c * 4 + r]; });
-  const op = K.pos.array, on = K.nor.array, B = K.bone, W = K.weight, T = new Float32Array(12);
+  const op = K.pos.array, on = K.nor.array, B = K.bone, W = K.weight;
   for (let i = 0; i < n; i++) {
-    T.fill(0);
-    for (let k = i * 4; k < i * 4 + 4; k++) { const w = W[k] / 255; if (w) for (let c = 0, a = B[k] * 12; c < 12; c++) T[c] += M[a + c] * w; }
-    const j = i * 3, x = p[j], y = p[j + 1], z = p[j + 2], u = q[j], v = q[j + 1], s = q[j + 2];
-    for (let r = 0; r < 3; r++) { op[j + r] = T[r] * x + T[3 + r] * y + T[6 + r] * z + T[9 + r]; on[j + r] = T[r] * u + T[3 + r] * v + T[6 + r] * s; }
+    const j = i * 3, x = p[j], y = p[j + 1], z = p[j + 2], u = q[j], v = q[j + 1], s = q[j + 2]; let X = 0, Y = 0, Z = 0, U = 0, R = 0, S = 0;
+    for (let k = i * 4; k < i * 4 + 4 && W[k]; k++) {   // each bone carries the point its own way, and the weights mix the results; the heaviest comes first
+      const w = W[k] / 255, a = B[k] * 12;
+      X += w * (M[a] * x + M[a + 3] * y + M[a + 6] * z + M[a + 9]); U += w * (M[a] * u + M[a + 3] * v + M[a + 6] * s);
+      Y += w * (M[a + 1] * x + M[a + 4] * y + M[a + 7] * z + M[a + 10]); R += w * (M[a + 1] * u + M[a + 4] * v + M[a + 7] * s);
+      Z += w * (M[a + 2] * x + M[a + 5] * y + M[a + 8] * z + M[a + 11]); S += w * (M[a + 2] * u + M[a + 5] * v + M[a + 8] * s);
+    }
+    op[j] = X; op[j + 1] = Y; op[j + 2] = Z; on[j] = U; on[j + 1] = R; on[j + 2] = S;
   }
   relaxSkin(op, on);
   K.pos.needsUpdate = K.nor.needsUpdate = true; K.box.setFromArray(op); K.box.getBoundingSphere(K.ball);

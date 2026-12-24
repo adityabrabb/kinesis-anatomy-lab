@@ -4,7 +4,8 @@
 // ═══════════════════════════════════════════════════════════════════════════
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmt = (v, d = 0) => (v == null || !isFinite(v)) ? '—' : Number(v).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d });
+const FORMATS = [];   // by decimals; making one is slow
+const fmt = (v, d = 0) => (v == null || !isFinite(v)) ? '—' : (FORMATS[d] ??= new Intl.NumberFormat('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d })).format(v);
 const sgn = (v, d = 1) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
 const SEGNAME = { upperArm: 'Upper arm', forearm: 'Forearm', hand: 'Hand', thigh: 'Thigh', leg: 'Leg', foot: 'Foot' };
 const KIND_LABEL = { bone: 'Bone', muscle: 'Muscle', nerve: 'Nerve', artery: 'Artery', vein: 'Vein', skin: 'Skin' };
@@ -31,6 +32,9 @@ function setPivot(pv, list) {
   for (const it of list) { const q = it.q || qAx(it.axis, it.deg); pv.userData.dofQ.push({ k: it.k, axis: it.axis, q }); pv.quaternion.multiply(q); }
 }
 let POSE_DIRTY = true, MECH_DIRTY = true;
+// The view is drawn only while something changes and for a second after, so a still page leaves the computer alone.
+let AWAKE = 0;
+function wake() { AWAKE = performance.now() + 1000; }
 function applyPose() {
   const own = pv => pv.userData.axis.toArray();   // the measured line a hinge turns about
   for (const sd of SIDES) {
@@ -58,7 +62,7 @@ function applyPose() {
   JOINTS.neck.pivots.forEach(id => setPivot(FR.C[id], [{ k: 'lat', axis: [0, 0, 1], deg: nk.lat / 8 }, { k: 'flex', axis: [1, 0, 0], deg: nk.flex / 8 }, { k: 'rot', axis: [0, -1, 0], deg: nk.rot * (id === 'C1' ? 0.5 : 0.5 / 7) }]));
   const tr = POSE.C.trunk;
   JOINTS.trunk.pivots.forEach(id => setPivot(FR.C[id], [{ k: 'lat', axis: [0, 0, 1], deg: tr.lat / 5 }, { k: 'flex', axis: [1, 0, 0], deg: tr.flex / 5 }, { k: 'rot', axis: [0, -1, 0], deg: tr.rot / 5 }]));
-  body.updateMatrixWorld(true); SPIN_AT++;
+  body.updateMatrixWorld(true); SPIN_AT++; wake();
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
 function updateSoft(force = false) {
@@ -269,7 +273,8 @@ function calibrateLopt() {
 }
 
 // ─── 3.3 Overlays: force vectors, moment arms, ROM protractor, planes ─────
-const overlay = new THREE.Group(); overlay.name = 'overlay'; scene.add(overlay);
+const overlays = new THREE.Group();   // vectors, ruler, planes, section frame: a scene of their own, drawn last
+const overlay = new THREE.Group(); overlays.add(overlay);
 const ovMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthTest: false, depthWrite: false, side: THREE.DoubleSide });
 const ovLine = (color, opacity = 1, dashed = false) => dashed
   ? new THREE.LineDashedMaterial({ color, transparent: true, opacity, depthTest: false, dashSize: 0.006, gapSize: 0.005 })
@@ -382,7 +387,7 @@ function updateOverlays() {
 }
 
 // body planes (anatomical position reference)
-const planesGroup = new THREE.Group(); planesGroup.visible = false; scene.add(planesGroup);
+const planesGroup = new THREE.Group(); planesGroup.visible = false; overlays.add(planesGroup);
 {
   const mk = (w, h, col, pos, rot, name, lpos) => {
     const g = new THREE.Mesh(new THREE.PlaneGeometry(w, h), ovMat(col, 0.07)); g.position.copy(pos); g.rotation.set(...rot); g.renderOrder = 998;
@@ -395,7 +400,7 @@ const planesGroup = new THREE.Group(); planesGroup.visible = false; scene.add(pl
   mk(0.9, 0.62, 0x44a282, V(0, 1.02, 0), [-Math.PI / 2, 0, 0], 'Transverse plane · rotation', V(0.42, 1.02, 0.3));
 }
 // height ruler
-const rulerGroup = new THREE.Group(); scene.add(rulerGroup);
+const rulerGroup = new THREE.Group(); overlays.add(rulerGroup);
 function buildRuler(top) {
   rulerGroup.clear();
   const x = -0.46, pts = [V(x, 0, 0), V(x, top, 0)];
@@ -408,7 +413,7 @@ function buildRuler(top) {
   const lt = label('ruler', rulerGroup); lt.position.set(x + 0.045, top, 0); lt.element.textContent = `${fmt(top * 100)} cm`; lt.element.style.color = '#bdbdc0';
 }
 // section plane outline
-const sectionViz = new THREE.Group(); sectionViz.visible = false; scene.add(sectionViz);
+const sectionViz = new THREE.Group(); sectionViz.visible = false; overlays.add(sectionViz);
 {
   const sq = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(1, 1)), ovLine(0xffffff, 0.6));
   const fill = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), ovMat(0xffffff, 0.03));
@@ -478,6 +483,7 @@ function applyVisibility() {
   CAP_ON.value = NAV.level === 3 ? 1 : 0; FACES_DIRTY = NAV.level === 3;
   rulerGroup.visible = OPTS.ruler && NAV.level === 0;
   planesGroup.visible = OPTS.planes;
+  wake();
 }
 function frameBox(box, dir, fov = 30, dur = 1.15, pad = 1.12) {
   if (box.isEmpty()) return;
@@ -486,12 +492,21 @@ function frameBox(box, dir, fov = 30, dur = 1.15, pad = 1.12) {
   const dist = (sph.radius * pad) / (Math.tan(fov * DEG / 2) * viewFrac());
   tweenCamera(sph.center.clone().addScaledVector(d, dist), sph.center, fov, dur);
 }
+// The camera flies on an arc about what it looks at, so it never passes through the body.
+const FLIGHT = { t: 1 };
+controls.addEventListener('start', () => gsap.killTweensOf(FLIGHT));   // a hand on the model takes over
 function tweenCamera(pos, target, fov = camera.fov, dur = 1.1) {
-  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; if (reduce) dur = 0.01;
-  gsap.killTweensOf(camera.position); gsap.killTweensOf(controls.target); gsap.killTweensOf(camera);
-  gsap.to(camera.position, { x: pos.x, y: pos.y, z: pos.z, duration: dur, ease: 'power3.inOut' });
-  gsap.to(controls.target, { x: target.x, y: target.y, z: target.z, duration: dur, ease: 'power3.inOut' });
-  gsap.to(camera, { fov, duration: dur, ease: 'power2.inOut', onUpdate: () => camera.updateProjectionMatrix() });
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) dur = 0.01;
+  const from = { target: controls.target.clone(), fov: camera.fov, ...new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target)) };
+  const to = new THREE.Spherical().setFromVector3(pos.clone().sub(target)), mix = THREE.MathUtils.lerp;
+  const turn = THREE.MathUtils.euclideanModulo(to.theta - from.theta + Math.PI, 2 * Math.PI) - Math.PI;   // the short way round
+  to.makeSafe(); target = target.clone(); Object.assign(GLIDE, { zoom: 0, theta: 0, phi: 0 });
+  gsap.killTweensOf(FLIGHT); FLIGHT.t = 0;
+  gsap.to(FLIGHT, { t: 1, duration: dur, ease: 'power3.inOut', onUpdate: () => {
+    const t = FLIGHT.t; controls.target.lerpVectors(from.target, target, t);
+    camera.position.setFromSphericalCoords(from.radius * (to.radius / from.radius) ** t, mix(from.phi, to.phi, t), from.theta + turn * t).add(controls.target);
+    camera.fov = mix(from.fov, fov, t); camera.updateProjectionMatrix();
+  } });
 }
 function goBody(frame = true) {
   exitSection(); NAV.level = 0; NAV.region = null; NAV.sel = null; NAV.adj = new Set();
@@ -648,10 +663,13 @@ function back() {
 
 // ─── 3.5 Raycast pipeline ─────────────────────────────────────────────────
 const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
-function pickAt(x, y) {
+function aim(x, y) {   // the picking ray through a point of the page
   const r = canvas.getBoundingClientRect();
   ndc.set(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+}
+function pickAt(x, y) {
+  aim(x, y);
   const hits = raycaster.intersectObjects(PICKABLES, false);
   let veil = null;   // a translucent skin is a veil: clicks pass through it to what lies beneath
   for (const h of hits) {
@@ -717,16 +735,34 @@ canvas.addEventListener('keydown', e => {   // turn and zoom without a mouse
   const turn = { ArrowLeft: [-0.12, 0], ArrowRight: [0.12, 0], ArrowUp: [0, -0.1], ArrowDown: [0, 0.1] }[e.key], zoom = { '+': 0.88, '=': 0.88, '-': 1.14 }[e.key];
   if (!turn && !zoom) return;
   e.preventDefault();
-  const s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(controls.target));
-  if (turn) { s.theta += turn[0]; s.phi = clamp(s.phi + turn[1], 0.05, Math.PI - 0.05); } else s.radius = clamp(s.radius * zoom, controls.minDistance, controls.maxDistance);
-  camera.position.setFromSpherical(s).add(controls.target);
+  gsap.killTweensOf(FLIGHT);
+  if (turn) { GLIDE.theta += turn[0]; GLIDE.phi += turn[1]; } else { GLIDE.zoom += Math.log(zoom); GLIDE.at = null; }
 });
+// Wheel and keys add to a glide; every frame takes a share of what is left, so single steps run into one movement.
+const GLIDE = { zoom: 0, theta: 0, phi: 0, at: null };   // zoom: log of the distance ratio; at: the pointer it closes in on
+canvas.addEventListener('wheel', e => {
+  e.preventDefault(); e.stopImmediatePropagation();   // OrbitControls would zoom in steps
+  gsap.killTweensOf(FLIGHT);
+  const px = clamp(e.deltaY * (e.deltaMode ? 33 : 1), -240, 240);   // some mice count lines
+  GLIDE.zoom += px * (e.ctrlKey ? 0.008 : 0.0012); GLIDE.at = { x: e.clientX, y: e.clientY };   // ctrl: a pinch on a trackpad, which counts finely
+}, { capture: true, passive: false });
+function glide(dt) {
+  const g = GLIDE; if (Math.abs(g.zoom) + Math.abs(g.theta) + Math.abs(g.phi) < 1e-4) return;
+  const k = 1 - Math.exp(-dt * 12), T = controls.target, s = new THREE.Spherical().setFromVector3(camera.position.clone().sub(T));
+  const ratio = clamp(s.radius * Math.exp(g.zoom * k), controls.minDistance, controls.maxDistance) / s.radius, pivot = T.clone();
+  if (g.at) { aim(g.at.x, g.at.y); raycaster.ray.intersectPlane(new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V()), T), pivot); }
+  s.theta += g.theta * k; s.phi = clamp(s.phi + g.phi * k, 0.05, Math.PI - 0.05); camera.position.setFromSpherical(s).add(T);
+  for (const p of [camera.position, T]) p.sub(pivot).multiplyScalar(ratio).add(pivot);
+  g.zoom -= g.zoom * k; g.theta -= g.theta * k; g.phi -= g.phi * k;
+}
 
 // ─── 3.6 Material animation (fade, ghost, highlight) ─────────────────────
-function animateMaterials(dt, now) {
-  const k = 1 - Math.exp(-dt * 9), pulse = 0.5 + 0.5 * Math.sin(now * 0.0042);
+function animateMaterials(dt) {   // true while anything still fades
+  const k = 1 - Math.exp(-dt * 9), ground = floor.material, shown = NAV.level < 2 ? 1 : 0; let busy = Math.abs(shown - ground.opacity) > 0.003;
+  floor.userData.shadow.opacity = ground.opacity = busy ? ground.opacity + (shown - ground.opacity) * k : shown; floor.visible = ground.opacity > 0;
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
+    if (ud.cur !== ud.target) busy = true;
     ud.cur += (ud.target - ud.cur) * k; if (NAV.level === 3 || Math.abs(ud.target - ud.cur) < 0.003) ud.cur = ud.target;   // a cut opens at once: half-faded tissue cannot be cut
     const o = ud.cur, tr = o < 0.995, solid = mat.visible && mat.depthWrite;
     mat.opacity = o; mat.visible = o > 0.008;
@@ -736,9 +772,10 @@ function animateMaterials(dt, now) {
     const side = NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;   // the inner side of a surface is only drawn where a cut shows it
     if (mat.side !== side) { mat.side = side; mat.needsUpdate = true; }
     mat.wireframe = ud.wire;
-    const e = ud.sel ? 0.03 + 0.06 * pulse : ud.hover ? 0.2 : ud.rhover ? 0.085 : 0;
-    mat.emissive.setRGB(e, e * 0.93, e * 0.8);
+    const e = ud.sel ? 0.06 : ud.hover ? 0.2 : ud.rhover ? 0.085 : 0, from = mat.emissive.r;
+    if (from !== e) { const v = Math.abs(e - from) < 0.002 ? e : from + (e - from) * k; mat.emissive.setRGB(v, v * 0.93, v * 0.8); busy = true; }
   }
+  return busy;
 }
 
 // ─── 3.7 Orientation gizmo (anatomical directions) ────────────────────────
@@ -766,40 +803,46 @@ function fadeGizmoLabels(viewDir) {   // a label on an axis pointing at (or away
 }
 
 // ─── 3.8 Interface ────────────────────────────────────────────────────────
-function vpSize() { return { w: viewportEl.clientWidth || 1, h: viewportEl.clientHeight || 1 }; }
+const VIEW = { w: 1, h: 1 }, vpSize = () => VIEW;   // kept by resize(): asking the page mid-frame would make it lay itself out
 const hudEl = $('#hud');
 function hudInset() { return Math.min(hudEl.offsetHeight + 12, vpSize().h * 0.7); }
 // The projection centre sits in the free part of the viewport: right of the lesson/section cards, above the Joint lab.
 // The frustum is widened by the covered strips (setViewOffset), and the insets ease so the view glides, never jumps.
 const stackEl = $('#overlayStack');
-const INSET = { L: 0, T: 0, B: 0, tL: 0, tT: 0, tB: 0, init: false };
-function targetInsets() {   // cards cover the left on wide screens, the top on narrow ones
-  const { w, h } = vpSize(), cards = [...stackEl.children].some(c => !c.hidden), wide = w >= 640;
-  return { L: cards && wide ? stackEl.offsetWidth + 22 : 0, T: cards && !wide ? Math.min(stackEl.offsetHeight + 16, h * 0.5) : 0, B: hudInset() };
+const INSET = { L: 0, T: 0, R: 0, B: 0, tL: 0, tT: 0, tR: 0, tB: 0, init: false };
+const cardsOpen = () => [...stackEl.children].some(c => !c.hidden);
+function targetInsets() {   // cards cover the left on wide screens, the top on narrow ones; open panels cover the sides
+  const { w, h } = vpSize(), cards = cardsOpen(), wide = w >= 640, bar = $('#topbar').offsetHeight;
+  const panel = isPhone() || app.classList.contains('panel-closed') ? 0 : $('#panel').offsetWidth;
+  return { L: panel + (cards && wide ? stackEl.offsetWidth + 22 : 0), T: cards && !wide ? Math.min(bar + stackEl.offsetHeight + 16, h * 0.5) : bar,
+    R: isWide() && app.classList.contains('drawer-open') ? $('#drawer').offsetWidth : 0, B: hudInset() };
 }
-function frameH(h, T, B) { return h + Math.abs(B - T); }   // projection height that centres the band between T and B
+function frameH(h, T, B) { return h + Math.abs(B - T); }   // projection height that centres the band between T and B (or width, between L and R)
 function viewFrac() {   // the free area's limiting extent, as a share of the projection's height
-  const { w, h } = vpSize(), { L, T, B } = targetInsets();
-  return Math.max(0.12, Math.min(h - T - B, (w - L) * 0.92) / frameH(h, T, B));
+  const { w, h } = vpSize(), { L, T, R, B } = targetInsets();
+  return Math.max(0.12, Math.min(h - T - B, (w - L - R) * 0.92) / frameH(h, T, B));
 }
 function applyProjection() {
-  const { w, h } = vpSize(), { L, T, B } = INSET, Hv = frameH(h, T, B);
-  camera.aspect = (w + L) / Hv; camera.setViewOffset(w + L, Hv, 0, Math.max(B - T, 0), w, h); camera.updateProjectionMatrix();
+  const { w, h } = vpSize(), { L, T, R, B } = INSET, Wv = frameH(w, L, R), Hv = frameH(h, T, B);
+  camera.aspect = Wv / Hv; camera.setViewOffset(Wv, Hv, Math.max(R - L, 0), Math.max(B - T, 0), w, h); camera.updateProjectionMatrix();
 }
 function easeInsets(dt) {
   const k = Math.min(1, dt * 7); let moved = false;
-  for (const [c, t] of [['L', 'tL'], ['T', 'tT'], ['B', 'tB']]) {
+  for (const [c, t] of [['L', 'tL'], ['T', 'tT'], ['R', 'tR'], ['B', 'tB']]) {
     if (Math.abs(INSET[c] - INSET[t]) < 0.5) { if (INSET[c] !== INSET[t]) { INSET[c] = INSET[t]; moved = true; } continue; }
     INSET[c] += (INSET[t] - INSET[c]) * k; moved = true;
   }
   if (moved) applyProjection();
 }
 function resize() {
-  const { w, h } = vpSize(), t = targetInsets();
-  renderer.setSize(w, h, false); labelRenderer.setSize(w, h); { const pr = renderer.getPixelRatio(); aoPass.setSize(w * pr, h * pr); }
-  INSET.tL = t.L; INSET.tT = t.T; INSET.tB = t.B;
+  const w = VIEW.w = viewportEl.clientWidth || 1, h = VIEW.h = viewportEl.clientHeight || 1, t = targetInsets();
+  INSET.tL = t.L; INSET.tT = t.T; INSET.tR = t.R; INSET.tB = t.B; wake();
   if (!INSET.init || matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(INSET, t); INSET.init = true; }
   applyProjection();
+  if (canvas.dataset.size === `${w}x${h}`) return;   // only cards or panels changed
+  canvas.dataset.size = `${w}x${h}`; renderer.setSize(w, h, false); labelRenderer.setSize(w, h);
+  const pr = renderer.getPixelRatio(); aoPass.setSize(w * pr, h * pr);
+  if ($('#loading').hidden) draw();   // a new size empties the canvas: fill it before the browser shows it
 }
 new ResizeObserver(resize).observe(viewportEl);
 new ResizeObserver(resize).observe(hudEl);
@@ -829,7 +872,7 @@ function syncRail() {
     b.setAttribute('aria-pressed', t === 'info' ? app.classList.contains('drawer-open') : t === TOOL && !app.classList.contains('panel-closed'));
   });
 }
-new MutationObserver(syncRail).observe(app, { attributes: true, attributeFilter: ['class'] });
+new MutationObserver(() => { syncRail(); resize(); }).observe(app, { attributes: true, attributeFilter: ['class'] });
 const closePanelOnPhone = () => { if (isPhone()) app.classList.add('panel-closed'); };
 function setDrawer(open, asked = false) {   // follows the selection where there is room beside the view; elsewhere only when asked for
   if (open && !asked && !isWide()) return;
@@ -959,8 +1002,8 @@ $('#backBtn').addEventListener('click', back);
 
 // start card: the way in, also without a mouse
 const START_NAMES = { head: 'Head & neck', thorax: 'Chest', core: 'Abdomen & back', ulR: 'Right arm', ulL: 'Left arm', llR: 'Right leg', llL: 'Left leg' };
-$('#startCard').innerHTML = `<h2>Look inside the human body</h2><p>Click any part of it, or start here:</p>
-  <div class="starts">${Object.entries(START_NAMES).map(([k, t]) => `<button class="btn" data-start="${k}">${t}</button>`).join('')}</div>
+$('#startCard').innerHTML = `<h2>Look inside the human body</h2><p>Click any part of the model, or begin with a region.</p>
+  <div class="starts contents">${Object.entries(START_NAMES).map(([k, t]) => `<button data-start="${k}">${t}</button>`).join('')}</div>
   <div class="starts"><button class="btn primary" id="goLessons">Take a lesson</button><button class="btn" id="goSearch">Search</button></div>`;
 $('#startCard').querySelectorAll('[data-start]').forEach(b => b.addEventListener('click', () => focusRegion(b.dataset.start)));
 $('#goLessons').addEventListener('click', () => openTool('lessons'));
@@ -1474,52 +1517,59 @@ function frame(now) {
   if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) { updateSectionPlane(); const n = $('#secCount'); if (n) n.textContent = NAV.sliceList.length; } }
   settleSoft();
   if (FACES_DIRTY && NAV.section) updateFaces();
-  if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
+  if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; wake(); drawerTimer = now; }
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
   if (hoverEvt) { setHover(pickAt(hoverEvt.clientX, hoverEvt.clientY), hoverEvt); hoverEvt = null; }
-  easeInsets(dt);
-  controls.update();
+  easeInsets(dt); glide(dt);
+  controls.update(); camera.updateMatrixWorld();
+  const fading = animateMaterials(dt), moved = aoPass.cameraMoved(); poseSkin();
+  if (moved) aoPass.dirty = true;
+  if (fading || moved) wake();
+  if (now < AWAKE) draw();
+}
+for (const e of ['pointermove', 'pointerdown', 'wheel', 'keydown', 'click', 'input']) window.addEventListener(e, wake, { capture: true, passive: true });
+document.addEventListener('visibilitychange', wake);
+function draw() {
   keyLight.target.position.copy(controls.target);
-  const sel = STRUCT.get(NAV.sel);
-  if (sel && NAV.level >= 2) { const b = structBox(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); LBL.sel.element.textContent = structName(sel); LBL.sel.visible = true; } else LBL.sel.visible = false;
-  animateMaterials(dt, now); poseSkin();
-  scene.updateMatrixWorld();   // once for all the passes below
+  const sel = NAV.level >= 2 && STRUCT.get(NAV.sel); LBL.sel.visible = !!sel;
+  if (sel) { const b = structBox(sel), name = structName(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); if (LBL.sel.element.textContent !== name) LBL.sel.element.textContent = name; }
+  for (const o of scene.children) if (o !== body && o !== tissueRoot) o.updateMatrixWorld();   // those two move only with the joints: applyPose() and the muscles see to it
+  overlays.updateMatrixWorld();
   const { w, h } = vpSize();
   renderer.setScissorTest(false);
   renderScene(w, h);
-  camera.layers.enableAll();   // CSS2D labels test the camera's layers
-  labelRenderer.render(scene, camera);
-  if (isPhone() && INSET.tT) return;   // no room for the direction cross beside a card
-  const gs = 112;
+  labelRenderer.render(overlays, camera);
+  if (isPhone() && cardsOpen()) return;   // no room for the direction cross beside a card
+  const gs = 112, gx = w - gs - 10 - INSET.R, gy = h - gs - $('#topbar').offsetHeight;
   gCam.position.set(0, 0, 5.6).applyQuaternion(camera.quaternion); gCam.quaternion.copy(camera.quaternion);
   fadeGizmoLabels(gCam.position.clone().normalize());
   renderer.clearDepth(); renderer.setScissorTest(true);
-  renderer.setScissor(w - gs - 10, h - gs - 10, gs, gs); renderer.setViewport(w - gs - 10, h - gs - 10, gs, gs);
+  renderer.setScissor(gx, gy, gs, gs); renderer.setViewport(gx, gy, gs, gs);
   renderer.render(gScene, gCam); renderer.setScissorTest(false);
 }
 
-// Layer 0: the body's inner tissue. Layer 1: skin. Layer 2: overlays (vectors, ruler, planes, section frame).
+// Layer 0: the body's inner tissue. Layer 1: skin.
 // Skin is the outermost tissue, so outside a cross-section it is drawn as a shell over everything:
 // inner tissue first (with its AO), then the depth is cleared and the skin is sorted only against itself.
 // A translucent skin then veils every muscle evenly, and an opaque one covers them, wherever a muscle bulges.
-const OVERLAY_GROUPS = [overlay, rulerGroup, planesGroup, sectionViz];
 raycaster.layers.enable(1);
 const SHELL = { eyes: [], face: null };   // filled at the start, once every mesh is in its structure
 function renderScene(w, h) {
   for (const m of SHELL.eyes) m.layers.set(NAV.level !== 3 && SHELL.face.visible && SHELL.face.opacity > 0.5 ? 1 : 0);   // under a solid skin the eyes belong to the shell, or its lids would show an empty socket
-  for (const g of OVERLAY_GROUPS) g.traverse(o => o.layers.set(2));
-  camera.layers.set(0);
-  if (NAV.level !== 3) aoPass.compute(renderer);   // it would take a cut face for the bottom of a hole and darken it
+  const shell = NAV.level !== 3, covered = shell && SKIN_ST.meshes.every(m => m.userData.hem || m.material.opacity > 0.995);   // solid skin all over: nothing under it is drawn
+  camera.layers.set(0); tissueRoot.visible = body.visible = !covered;
+  if (shell && !covered) aoPass.compute(renderer);   // it would take a cut face for the bottom of a hole and darken it
   renderer.setRenderTarget(null); renderer.setViewport(0, 0, w, h); renderer.clear();
-  const shell = NAV.level !== 3, bg = scene.background;
   if (!shell) camera.layers.enable(1);
   renderer.render(scene, camera);
-  if (NAV.level !== 3) aoPass.blendToScreen(renderer);
-  scene.background = null;
-  if (shell) { renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera); }
-  camera.layers.set(2); renderer.render(scene, camera);
-  scene.background = bg;
+  if (shell && !covered) aoPass.blendToScreen(renderer);
+  if (shell) {   // the skin alone: nothing below it is even looked at, but for eyes that belong to it
+    const bg = scene.background; scene.background = null; tissueRoot.visible = false; body.visible = SHELL.eyes[0].layers.isEnabled(1);
+    renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera);
+    scene.background = bg; tissueRoot.visible = body.visible = true;
+  }
+  camera.layers.set(0); renderer.render(overlays, camera);
 }
 async function boot() {
   await stage(0.92, 'Setting the joints');
@@ -1539,7 +1589,7 @@ async function boot() {
       for (const m of st.meshes) { const mm = tissueMaterial(m.material.userData.tissue); m.material = mm; st.mats.push(mm); }
     }
   }
-  scene.matrixWorldAutoUpdate = false;   // frame() does it
+  scene.matrixWorldAutoUpdate = false; scene.updateMatrixWorld(true);   // from here on draw() and applyPose() do it
   resetPose(); applyPose(); updateSoft(true);
   calibrateLopt(); updateSoft(true);
   for (const sw of SWEEPS) sw.restLength = sw.currentLength();
