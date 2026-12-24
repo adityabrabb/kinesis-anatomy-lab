@@ -9,8 +9,8 @@ const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t
 const hashStr = s => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 1000) / 1000; };
 
 // ─── 2.0a Real bones ──────────────────────────────────────────────────────
-// 00-bones.js holds scanned bone shapes in the space of the joint frame each one hangs from (made by tools/bones). They take
-// the place of the modelled ones in attachMesh(); right-side bones are mirrored for the left through a stored matrix.
+// 00-bones.js holds scanned bone shapes in the space of the joint frame each one hangs from (made by tools/bones). Right-side
+// bones are mirrored for the left through a stored matrix.
 const unpack = data => new Response(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer();
 const stage = (share, text) => { progress(share, text); return new Promise(r => setTimeout(r, 20)); };   // lets the page paint between the long steps of the build
 await stage(0.62, 'Unpacking the bones');
@@ -777,7 +777,7 @@ const CHEST = {
   },
 };
 CHEST.build();
-const WIRE_S = 30, _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _m4 = new THREE.Matrix4();
+const WIRE_S = 30, _q1 = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _q3 = new THREE.Quaternion(), _m4 = new THREE.Matrix4(), _m5 = new THREE.Matrix4();
 class Wire {
   constructor(spec, side, top) {
     const s = side === 'R' ? 1 : -1, n = WIRE_S + 1;   // stored for the right side
@@ -793,7 +793,7 @@ class Wire {
     });
   }
   trace() {   // rings: WIRE_S + 1 evenly spaced points on a smooth curve through the anchors
-    const p = this.pts, m = p.length, { C, T, k } = this; this.frames.forEach((f, i) => { f.localToWorld(_t.copy(this.at[i])); p[i].copy(_t); for (const [g, w, x] of this.also[i]) p[i].addScaledVector(g.localToWorld(_n.copy(x)).sub(_t), w); });
+    const p = this.pts, m = p.length, { C, T, k } = this; this.frames.forEach((f, i) => { _t.copy(this.at[i]).applyMatrix4(f.matrixWorld); p[i].copy(_t); for (const [g, w, x] of this.also[i]) p[i].addScaledVector(_n.copy(x).applyMatrix4(g.matrixWorld).sub(_t), w); });
     k[0] = 0; for (let i = 1; i < m; i++) k[i] = k[i - 1] + p[i].distanceTo(p[i - 1]); this.length = k[m - 1]; for (let i = 1; i < m; i++) k[i] /= this.length;
     if (m === 2) for (let i = 0; i <= WIRE_S; i++) _c.copy(p[0]).lerp(p[1], i / WIRE_S).toArray(C, i * 3);
     else {
@@ -801,12 +801,12 @@ class Wire {
       const { X, L } = Wire; let c = 0, len = 0;
       for (let i = 0; i < m - 1; i++) {
         const b = p[i], d = p[i + 1], a = i ? p[i - 1] : _n.copy(b).multiplyScalar(2).sub(d), e = i < m - 2 ? p[i + 2] : _b.copy(d).multiplyScalar(2).sub(b), t0 = Math.max(Math.sqrt(a.distanceTo(b)), 1e-4), t1 = Math.max(Math.sqrt(b.distanceTo(d)), 1e-4), t2 = Math.max(Math.sqrt(d.distanceTo(e)), 1e-4);
-        for (let j = i ? 1 : 0; j <= N; j++, c++) {
-          const u = j / N;
-          for (const x of ['x', 'y', 'z']) {
-            const g = ((b[x] - a[x]) / t0 - (d[x] - a[x]) / (t0 + t1) + (d[x] - b[x]) / t1) * t1, h = ((d[x] - b[x]) / t1 - (e[x] - b[x]) / (t1 + t2) + (e[x] - d[x]) / t2) * t1;
-            X[c * 3 + (x === 'x' ? 0 : x === 'y' ? 1 : 2)] = b[x] + g * u + (3 * (d[x] - b[x]) - 2 * g - h) * u * u + (2 * (b[x] - d[x]) + g + h) * u * u * u;
-          }
+        const from = i ? 1 : 0, axis = (x, a, b, d, e) => {   // one coordinate of this stretch, as a cubic
+          const g = ((b - a) / t0 - (d - a) / (t0 + t1) + (d - b) / t1) * t1, h = ((d - b) / t1 - (e - b) / (t1 + t2) + (e - d) / t2) * t1, q = 3 * (d - b) - 2 * g - h, r = 2 * (b - d) + g + h;
+          for (let j = from, o = c * 3 + x; j <= N; j++, o += 3) { const u = j / N; X[o] = b + u * (g + u * (q + u * r)); }
+        };
+        axis(0, a.x, b.x, d.x, e.x); axis(1, a.y, b.y, d.y, e.y); axis(2, a.z, b.z, d.z, e.z);
+        for (let j = from; j <= N; j++, c++) {
           if (c) len += Math.hypot(X[c * 3] - X[c * 3 - 3], X[c * 3 + 1] - X[c * 3 - 2], X[c * 3 + 2] - X[c * 3 - 1]); L[c] = len;
         }
       }
@@ -926,23 +926,34 @@ class Soft {   // one muscle on one side, all its parts in one mesh
       for (let i = 0; i < h.ni; i += 3) { I[t + i] = v + h.I[i]; I[t + i + 1] = v + h.I[i + (s < 0 ? 2 : 1)]; I[t + i + 2] = v + h.I[i + (s < 0 ? 1 : 2)]; }
       const wires = (h.w || []).map(w => new Wire(w, side, h.top)), bones = h.f.map(f => { const o = frameOf(f, side); o.updateMatrixWorld(true); return { o, undo: o.matrixWorld.clone().invert() }; }), size = wires.length * (WIRE_S + 1) + bones.length;
       if (side === 'L') softBind(h, wires.map(w => ({ k: w.k, C0: Float32Array.from(w.C0, (x, i) => (i % 3 ? x : -x)) }))); else softBind(h, wires);
-      this.runs.push({ h, v, wires, bones, at: m }); v += h.nv; t += h.ni; m += size;
+      const used = new Set(h.bind.idx);   // a part also names bones it only lies near
+      this.runs.push({ h, v, wires, bones: bones.filter((b, i) => { b.i = wires.length * (WIRE_S + 1) + i; return used.has(b.i); }), at: m }); v += h.nv; t += h.ni; m += size;
     });
     const g = this.geometry = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(P.slice(), 3).setUsage(THREE.DynamicDrawUsage)); g.setIndex(new THREE.BufferAttribute(I, 1)); g.computeVertexNormals();
     const [U, V2] = labelSlope(P, I, fib); g.setAttribute('fibU', new THREE.BufferAttribute(U, 3)); g.setAttribute('fibV', new THREE.BufferAttribute(V2, 3)); g.setAttribute('rest', new THREE.BufferAttribute(P, 3));
     this.N = g.attributes.normal.array.slice(); g.attributes.normal.setUsage(THREE.DynamicDrawUsage); g.setAttribute('fib', new THREE.BufferAttribute(fib, 4)); g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.boundingBox = new THREE.Box3(); g.boundingSphere = new THREE.Sphere(); g.computeBoundingBox = g.computeBoundingSphere = () => {};   // kept by update()
-    this.M = new Float32Array(m * 12); this.last = new Float32Array(m * 12).fill(NaN);
-    this.mesh = new THREE.Mesh(g, matFor(st, tissue)); this.mesh.userData.sid = st.id; this.mesh.userData.region = st.region; this.mesh.matrixAutoUpdate = false; tissueRoot.add(this.mesh); SOFTS.push(this); this.update(true);
+    this.M = new Float32Array(m * 12);
+    this.carriers = [...new Set(this.runs.flatMap(r => [...r.wires.flatMap(w => [...w.frames, ...w.also.flat().map(a => a[0]), ...(w.gap ? [FR.C.thorax] : [])]), ...r.bones.map(b => b.o)]))]; this.shapedAt = this.carriers.map(() => new THREE.Matrix4());
+    this.mesh = new THREE.Mesh(g, matFor(st, tissue)); this.mesh.userData.sid = st.id; this.mesh.userData.region = st.region; this.mesh.userData.soft = this; this.mesh.matrixAutoUpdate = false; tissueRoot.add(this.mesh); SOFTS.push(this); this.update(true);
   }
+  // While its bones keep their places to one another, a muscle keeps its shape and is moved as one piece. Returns false when it has to be shaped anew.
+  carry() {
+    const { carriers, shapedAt, mesh } = this, move = _m4.copy(shapedAt[0]).invert().premultiply(carriers[0].matrixWorld);
+    for (let i = 1; i < carriers.length; i++) { const a = _m5.multiplyMatrices(move, shapedAt[i]).elements, b = carriers[i].matrixWorld.elements; for (let j = 0; j < 16; j++) if (Math.abs(a[j] - b[j]) > 1e-6) return false; }
+    const e = mesh.matrix.elements, still = move.elements.every((x, j) => Math.abs(x - e[j]) < 1e-7);
+    if (!still) this.put(move); this.moved = !still; return true;
+  }
+  put(m) { this.mesh.matrix.copy(m); this.mesh.matrixWorld.copy(m); }   // the meshes' parent stands still at the origin
+  settle() { return this.stale && this.update(); }   // catch up with the pose after being out of sight
   update(force = false) {
-    const { M, last } = this; let far = 0;
+    this.stale = false; if (!force && this.carry()) return this.moved;
+    const { M } = this; this.carriers.forEach((f, i) => this.shapedAt[i].copy(f.matrixWorld)); this.put(_m5.identity());
     for (const r of this.runs) {
       let b = 0; if (r.h.flat) b = updateSheet(r.wires, M, r.at); else r.wires.forEach((w, i) => { b += w.update(M, r.at + i * (WIRE_S + 1)); }); r.bulge = (r.wires.length ? b / r.wires.length : 1) * GIRTH.muscle;
-      r.bones.forEach(({ o, undo }, i) => { const e = _m4.multiplyMatrices(o.matrixWorld, undo).elements, j = (r.at + r.wires.length * (WIRE_S + 1) + i) * 12; for (let c = 0; c < 4; c++) for (let q = 0; q < 3; q++) M[j + c * 3 + q] = e[c * 4 + q]; });
+      r.bones.forEach(({ o, undo, i }) => { const e = _m4.multiplyMatrices(o.matrixWorld, undo).elements, j = (r.at + i) * 12; for (let c = 0; c < 4; c++) for (let q = 0; q < 3; q++) M[j + c * 3 + q] = e[c * 4 + q]; });
     }
-    if (!force) { for (let i = 0; i < M.length && far < 2e-6; i++) far = Math.max(far, Math.abs(M[i] - last[i])); if (far < 2e-6) return false; }
-    last.set(M); const g = this.geometry, op = g.attributes.position.array, on = g.attributes.normal.array, { P, N } = this; let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
+    const g = this.geometry, op = g.attributes.position.array, on = g.attributes.normal.array, { P, N } = this; let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
     for (const r of this.runs) {
       const { start, idx, wt } = r.h.bind, grow = r.h.grow, k = r.bulge - 1, n = r.h.nv, o = r.at * 12;
       for (let i = 0; i < n; i++) {

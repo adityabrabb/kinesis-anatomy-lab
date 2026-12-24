@@ -61,7 +61,13 @@ function applyPose() {
   body.updateMatrixWorld(true); SPIN_AT++;
   POSE_DIRTY = true; MECH_DIRTY = true;
 }
-function updateSoft(force = false) { for (const x of [...SWEEPS, ...SOFTS]) if (x.update(force)) aoPass.dirty = true; SKIN_MESH.dirty = true; }
+function updateSoft(force = false) {
+  for (const x of SWEEPS) if (x.update(force)) aoPass.dirty = true;
+  for (const x of SOFTS) { x.stale = true; if (force && x.update(true)) aoPass.dirty = true; }
+  SKIN_MESH.dirty = true;
+}
+// Muscles out of sight are not shaped until they are seen or measured (meshBox).
+function settleSoft() { for (const x of SOFTS) { const u = x.mesh.material.userData; if ((u.target > 0 || u.cur > 0) && x.settle()) aoPass.dirty = true; } }
 function dofAxisWorld(pv, k) {
   const q = pv.parent.getWorldQuaternion(new THREE.Quaternion()).multiply(pv.userData.base);
   for (const d of pv.userData.dofQ) { if (d.k === k) return V(d.axis[0], d.axis[1], d.axis[2]).normalize().applyQuaternion(q); q.multiply(d.q); }
@@ -199,7 +205,7 @@ function computeMech() {
   let F = null, ok = false;
   if (effRows.length) {
     if (bilateral) { const m = effRows.reduce((a, r) => a + r.m, 0); R.mEff = m; ok = Math.abs(need) > 0.02 && Math.sign(m) === Math.sign(need); if (ok) F = need / m; R.effRows = effRows; }
-    else { const r = effRows.find(feas) || effRows[0]; R.mEff = r.m; ok = feas(r); if (ok) F = need / r.m; R.effRows = [r]; }
+    else { const r = effRows.filter(feas).sort((a, b) => Math.abs(b.m) - Math.abs(a.m))[0] || effRows[0]; R.mEff = r.m; ok = feas(r); if (ok) F = need / r.m; R.effRows = [r]; }
   } else R.effRows = [];
   R.F = F; R.ok = ok; R.need = need;
   const den = rows.filter(feas).reduce((a, r) => a + r.m * r.m * r.fmax * r.fmax, 0);
@@ -418,7 +424,7 @@ let DRAWER_TAB = 'anat';
 const PICKABLES = [];
 const _box2 = new THREE.Box3();
 function meshBox(m, out = new THREE.Box3()) {
-  const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
+  m.userData.soft?.settle(); const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox();
   return out.copy(g.boundingBox).applyMatrix4(m.matrixWorld);
 }
 function structBox(st) { const b = new THREE.Box3(); for (const m of st.meshes) if (!m.userData.inner) b.union(meshBox(m, _box2)); return b; }
@@ -685,7 +691,7 @@ function animateMaterials(dt, now) {
     const side = NAV.level !== 3 && st.kind !== 'skin' ? THREE.FrontSide : THREE.DoubleSide;   // the inner side of a surface is only drawn where a cut shows it
     if (mat.side !== side) { mat.side = side; mat.needsUpdate = true; }
     mat.wireframe = ud.wire;
-    const e = ud.sel ? 0.1 + 0.12 * pulse : ud.hover ? 0.2 : ud.rhover ? 0.085 : 0;
+    const e = ud.sel ? 0.03 + 0.06 * pulse : ud.hover ? 0.2 : ud.rhover ? 0.085 : 0;
     mat.emissive.setRGB(e, e * 0.93, e * 0.8);
   }
 }
@@ -1111,9 +1117,9 @@ function microTab(st) {
     const sw = st.sweeps.slice().sort((a, b) => (b.slip?.share || 0) - (a.slip?.share || 0))[0];
     const fl = sw ? forceLength(sw) : { SL: 2.7, f: 1 };
     html += `<div class="micro"><div class="plain-label">Live ${term('Sarcomere', 'sarcomere')} of this muscle</div>${svgSarcomere(fl.SL)}<p class="cap">Muscle → fascicle (seen on the cut face) → fibre (one cell, 10–100 µm wide) → myofibril (1–2 µm) → sarcomere. Actin (blue) slides over myosin (red). Now ${fmt(fl.SL, 2)} µm: ${fmt(fl.f * 100)}% of peak active force.</p></div>`;
-  } else if (st.kind === 'bone') html += `<div class="micro"><div class="plain-label">Compact bone: the osteon</div>${svgOsteon()}<p class="cap">Long bones: a periosteum skin, a ring of compact bone, a medullary cavity with yellow marrow, and spongy (trabecular) bone with red marrow at the ends, where blood cells are made.</p></div>`;
-  else if (st.kind === 'nerve') html += st.base === 'brain' || st.base === 'spinalCord' ? `<div class="micro"><div class="plain-label">The neuron</div>${svgNeuron()}<p class="cap">Grey matter holds cell bodies; white matter holds myelinated axons. In the cord grey matter is inside (an H shape), in the brain it is the outer cortex.</p></div>` : `<div class="micro"><div class="plain-label">Peripheral nerve in cross-section</div>${svgNerve()}<p class="cap">A nerve is a cable of fascicles. Each fascicle is a bundle of axons; myelin speeds conduction.</p></div>`;
-  else if (st.kind === 'artery' || st.kind === 'vein') html += st.base === 'heart' ? `<div class="micro"><div class="plain-label">Heart wall</div>${svgVessel('artery')}<p class="cap">Heart wall: endocardium (inside), myocardium (thick muscle), epicardium (outside), within the pericardial sac.</p></div>` : `<div class="micro"><div class="plain-label">${st.kind === 'artery' ? 'Artery' : 'Vein'} wall</div>${svgVessel(st.kind)}<p class="cap">Cut open in the section, the lumen shows as a dark hole inside the wall.</p></div>`;
+  } else if (st.mats.some(m => m.userData.tissue === TISSUE.bone)) html += `<div class="micro"><div class="plain-label">Compact bone: the osteon</div>${svgOsteon()}<p class="cap">Long bones: a periosteum skin, a ring of compact bone, a medullary cavity with yellow marrow, and spongy (trabecular) bone with red marrow at the ends, where blood cells are made.</p></div>`;
+  else if (st.kind === 'nerve' && st.base !== 'eyeball') html += st.base === 'brain' || st.base === 'spinalCord' ? `<div class="micro"><div class="plain-label">The neuron</div>${svgNeuron()}<p class="cap">Grey matter holds cell bodies; white matter holds myelinated axons. In the cord grey matter is inside (an H shape), in the brain it is the outer cortex.</p></div>` : `<div class="micro"><div class="plain-label">Peripheral nerve in cross-section</div>${svgNerve()}<p class="cap">A nerve is a cable of fascicles. Each fascicle is a bundle of axons; myelin speeds conduction.</p></div>`;
+  else if (st.kind === 'artery' || st.kind === 'vein') html += st.base === 'heart' ? `<div class="micro"><div class="plain-label">Heart wall</div><p class="cap">From inside to outside: endocardium, myocardium (the thick muscle), epicardium, all within the pericardial sac.</p></div>` : `<div class="micro"><div class="plain-label">${st.kind === 'artery' ? 'Artery' : 'Vein'} wall</div>${svgVessel(st.kind)}<p class="cap">Cut open in the section, the lumen shows as a dark hole inside the wall.</p></div>`;
   else if (st.kind === 'skin') html += `<div class="micro"><div class="plain-label">Skin layers</div>${svgSkin()}<p class="cap">Epidermal strata from deep to surface: basale, spinosum, granulosum, (lucidum on palms and soles), corneum. "Come, Let's Get Sun Burned" lists them from the top.</p></div>`;
   return html;
 }
@@ -1421,6 +1427,7 @@ function frame(now) {
   requestAnimationFrame(frame);
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (POSE_DIRTY) { aoPass.dirty = true; updateSoft(false); POSE_DIRTY = false; MECH_DIRTY = true; if (NAV.section) { updateSectionPlane(); const n = $('#secCount'); if (n) n.textContent = NAV.sliceList.length; } }
+  settleSoft();
   if (MECH_DIRTY) { MR = computeMech(); updateOverlays(); updateHUDValues(); MECH_DIRTY = false; drawerTimer = now; }
   if (drawerTimer && now - drawerTimer > 180) { drawerTimer = 0; if (DRAWER_TAB !== 'anat' || NAV.level < 2) { const sc = $('#drawerBody').scrollTop; renderDrawer(); $('#drawerBody').scrollTop = sc; } }
   if (now - lastSlow > 300) { lastSlow = now; updateLessonLive(); }
@@ -1431,6 +1438,7 @@ function frame(now) {
   const sel = STRUCT.get(NAV.sel);
   if (sel && NAV.level >= 2) { const b = structBox(sel); LBL.sel.position.set((b.min.x + b.max.x) / 2, b.max.y + 0.012, (b.min.z + b.max.z) / 2); LBL.sel.element.textContent = structName(sel); LBL.sel.visible = true; } else LBL.sel.visible = false;
   animateMaterials(dt, now); poseSkin();
+  scene.updateMatrixWorld();   // once for all the passes below
   const { w, h } = vpSize();
   renderer.setScissorTest(false);
   renderScene(w, h);
@@ -1485,6 +1493,7 @@ async function boot() {
       for (const m of st.meshes) { const mm = tissueMaterial(m.material.userData.tissue); m.material = mm; st.mats.push(mm); }
     }
   }
+  scene.matrixWorldAutoUpdate = false;   // frame() does it
   resetPose(); applyPose(); updateSoft(true);
   calibrateLopt(); updateSoft(true);
   for (const sw of SWEEPS) sw.restLength = sw.currentLength();
