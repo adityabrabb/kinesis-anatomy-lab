@@ -1,6 +1,6 @@
-# Real skin for the rig: blender -b -P skin.py -- <obj dir> <obj2 dir> <fit dir> <export of the current app> <out js>
+# Real skin for the rig: blender -b -P skin.py -- <obj dir> <obj2 dir> <fit dir> <export of the current app: export.mjs <dir> bone,skin,muscle,artery,vein,nerve anat> <out js>
 # Outer surface of the BodyParts3D skin, right half mirrored; carried from the scan's pose to the app's by the bone fits,
-# then weighted to the joint frames.
+# then drawn over the soft tissue and weighted to the joint frames.
 import sys, os, json, zlib, base64, heapq; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, bpy, bmesh
 from mathutils import Vector
@@ -61,7 +61,8 @@ def trace(a, z, edges):   # walk along edges from a to z, setting off downwards
 def ends(edges): c = {}; [c.__setitem__(q, c.get(q, 0) + 1) for e in edges for q in e.verts]; return sorted([q for q in c if c[q] == 1], key=lambda q: -q.co.z)
 def bridge(a, z): return [a] + [bm.verts.new(a.co.lerp(z.co, k / 8)) for k in range(1, 8)] + [z]
 # the scan's upper arm is fused to the chest far below the real armpit: cut it free, up to just under the shoulder joint
-hv = B['humerus.R'][0]; gy = hv[:, 1].max() - .078; h1 = hv[np.abs(hv[:, 1] - gy) < .006][:, 0].max(); r1 = np.vstack([B[k][0] for k in B if k.startswith('rib')]); gx = (h1 + r1[np.abs(r1[:, 1] - gy) < .006][:, 0].min()) / 2
+SEAM = .65   # how far from the arm bone to the ribs the armpit is cut: past the triceps and biceps, short of the latissimus
+hv = B['humerus.R'][0]; gy = hv[:, 1].max() - .078; h1 = hv[np.abs(hv[:, 1] - gy) < .006][:, 0].max(); r1 = np.vstack([B[k][0] for k in B if k.startswith('rib')]); r2 = r1[np.abs(r1[:, 1] - gy) < .006][:, 0].min(); gx = h1 + SEAM * (r2 - h1)
 st = BVHTree.FromPolygons(v.tolist(), f.tolist()); gap = []
 for z in np.arange(hv[:, 2].min() - .06, hv[:, 2].max() + .06, .004):   # for each depth, the highest place where arm and chest are still apart, and the middle of that gap
     best = None
@@ -198,6 +199,32 @@ low = np.interp(v[:, 2], gap[:, 0], gap[:, 1]); up = np.clip((v[:, 1] - low) / (
 pit = (np.abs(v[:, 0] - mids) < .022) & (v[:, 1] > low - .03) & (v[:, 1] < gy + .02) & (v[:, 2] > gap[0, 0] - .03) & (v[:, 2] < gap[-1, 0] + .03)
 legs = (v[:, 0] > mid - .055) & (v[:, 1] > base - .03) & (v[:, 1] < roof(v[:, 2]) + .02); print('smoothed walls: armpit %d, legs %d points' % (pit.sum(), legs.sum()))
 P = soft(P, legs, 10); P = soft(P, pit, 60); P[on, 0] = 0; P[~on, 0] = np.minimum(P[~on, 0], -1e-4)
+# the skin lies over everything under it: where a muscle, vessel or nerve of the app comes out, or nearly, the skin round it is moved outwards
+def cover(P, tissue, it=6, most=.016):
+    n = len(P); at = np.vstack([p for p, _ in tissue]); room = np.concatenate([np.full(len(p), g) for p, g in tissue]); P0, live, face = P, np.arange(len(at)), np.vstack([f, f[:, ::-1] + n])
+    for k in range(it):
+        t = BVHTree.FromPolygons(np.vstack([P, P * [-1, 1, 1]]).tolist(), face.tolist()); need = np.zeros(n); deep = np.zeros(len(live))
+        for j, i in enumerate(live):
+            c, m, q, d = t.find_nearest(Vector(at[i])); w = winds(t, at[i]) if d < .03 else 1
+            deep[j] = d + room[i] if w < 1 else -1 if w > 1 or (Vector(at[i]) - c).dot(m) > 0 else room[i] - d   # in a fold: covered twice, or the wall next to it is that of the neighbour
+            if deep[j] > 0: a = face[q] % n; need[a] = np.maximum(need[a], deep[j])
+        print('cover: step %d, %d points, worst %.1f mm' % (k, (deep > 0).sum(), max(deep.max(), 0) * 1000)); live = live[(deep > -.012) | (deep == -1)]
+        if deep.max() < 2e-4: break
+        need = np.maximum(need, smooth(need, E, 3)); N = vnorm(P, f); N[on, 0] = 0; N = smooth(N, E, 2); N /= np.linalg.norm(N, axis=1)[:, None]; move = smooth(P + N * need[:, None] - P0, E, 1); size = np.linalg.norm(move, axis=1)[:, None]
+        P = P0 + move * np.minimum(1, most / (size + 1e-12)); P[on, 0] = 0; P[~on, 0] = np.minimum(P[~on, 0], -1e-4)
+    return P
+def winds(t, p):   # how often the skin winds round p, the middle of three rays: 0 outside, 2 where two parts overlap in a fold
+    n = []
+    for d in (Vector((.31, .17, .935)).normalized(), Vector((-.52, .11, .847)).normalized(), Vector((.13, -.21, -.969)).normalized()):
+        q, m = Vector(p), 0
+        while (h := t.ray_cast(q, d))[0] is not None: m += 1 if h[1].dot(d) > 0 else -1; q = h[0] + d * 1e-5
+        n.append(m)
+    return sorted(n)[1]
+bytes_ = open(nowd + '/app.bin', 'rb').read(); under = [(np.frombuffer(bytes_, '<f4', s['np'] * 3, s['p']).reshape(-1, 3).astype(float), .0022 if s['kind'] == 'muscle' else .001) for s in raw if s['kind'] in ('muscle', 'artery', 'vein', 'nerve') and not re.match(r'(eyeball|orbicularisOculi|brain)|.*\.L$', s['id'])]
+blend = lambda x, much, it: x + (smooth(x, E, it) - x) * np.clip(much, 0, 1)[:, None]   # evened out, fading at the edge
+P = blend(P, (1 + P[:, 0] / .04) * (P[:, 2] < 0) * np.clip((P[:, 1] - .98) / .05, 0, 1) * np.clip((1.52 - P[:, 1]) / .05, 0, 1), 14); P[on, 0] = 0   # or the two halves would meet in a ridge down the back
+P = cover(P, [(p[p[:, 0] < .001], g) for p, g in under])
+P = blend(P, smooth(pit.astype(float), E, 6) * 2, 4)   # the folds of the armpit, uneven where arm and chest were pushed apart
 # joint weights
 B2 = {s['id']: now[s['id']] for s in raw if s['id'] in F}; fr = {}
 for k in B2: fr.setdefault(B2[k][2][0][0], []).append(k)
@@ -206,16 +233,33 @@ W2 = soft(W2, legs, 6); W2 = soft(W2, pit, 25); W2 /= W2.sum(1)[:, None]
 # fat: how far (relative) each part of the body fills out
 amt = lambda n: 1 if n in ('pelvis', 'T12') or re.match(r'L\d', n) else .62 if n.startswith('fem') else .4 if n.startswith(('hum', 'tib', 'scap')) else .22 if n.startswith(('C', 'elb', 'rad')) else .1
 fat = smooth(W2 @ np.array([amt(n) for n in names]), E, 20)
+def region(b): return 'head' if b in ('skull',) or b.startswith('vert.C') else 'ul' + b[-1] if re.match(r'(humerus|ulna|radius|scaphoid|lunate|triq|pisi|trap|capi|hama|mc|ph|scapula|clavicle)', b) else 'll' + b[-1] if re.match(r'(femur|tibia|fibula|patella|talus|calc|navi|cub|cun|mt|toe)', b) else 'trunk'
+rn = ['head', 'trunk', 'ulR', 'ulL', 'llR', 'llL']
+# the triangles on the border of two regions are divided along it, so a region shown alone ends in a clean line
+R = smooth(np.array([W2[:, [region(fr[n][0]) == r for n in names]].sum(1) for r in rn]).T, E, 6)
+def divide(f, g, near=.12):   # the triangles f divided where g changes sign, and the new points: between a and b, t of the way. A border that all but meets a point is led through it
+    a, b = np.unique(np.sort(np.vstack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0).T; g = g.copy()
+    c = g[a] * g[b] < 0; t = g[a][c] / (g[a] - g[b])[c]; g[a[c][t < near]] = 0; g[b[c][t > 1 - near]] = 0
+    c = g[a] * g[b] < 0; a, b = a[c], b[c]; t = g[a] / (g[a] - g[b]); new = {e: len(g) + k for k, e in enumerate(zip(a.tolist(), b.tolist()))}; out = []
+    for i, j, k in f.tolist():
+        ring = [p for q in ((i, j), (j, k), (k, i)) for p in (q[0], new.get((min(q), max(q)))) if p is not None]
+        while len(ring) > 3 and ring[0] < len(g): ring = ring[1:] + ring[:1]   # a fan from a new point has every piece on one side
+        out += [[ring[0], ring[n], ring[n + 1]] for n in range(1, len(ring) - 1)]
+    return np.array(out), a, b, t
+n = len(P)
+for k in range(len(rn)):
+    f, a, b, t = divide(f, R[:, k] - np.delete(R, k, 1).max(1)); on = np.r_[on, on[a] & on[b]]
+    P, W2, R, fat = [np.concatenate([x, (x[a].T * (1 - t) + x[b].T * t).T]) for x in (P, W2, R, fat)]
+tr = R[f].sum(1).argmax(1); print('region borders:', len(P) - n, 'points added')
 # mirror to the left
-twin = np.arange(len(P)) + len(P); keepL = ~on; idx = np.where(on, np.arange(len(P)), 0); idx[keepL] = len(P) + np.arange(keepL.sum()); V = np.vstack([P, P[keepL] * [-1, 1, 1]]); Fc = np.vstack([f, idx[f][:, ::-1]])
+twin = np.arange(len(P)) + len(P); keepL = ~on; idx = np.where(on, np.arange(len(P)), 0); idx[keepL] = len(P) + np.arange(keepL.sum()); V = np.vstack([P, P[keepL] * [-1, 1, 1]]); Fc = np.vstack([f, idx[f][:, ::-1]]); tr = np.r_[tr, np.array([0, 1, 3, 2, 5, 4])[tr]]
 bones = [fr[n][0] for n in names]; left = [b[:-1] + 'L' if b.endswith('.R') else b for b in bones]; allb = bones + [b for b in left if b not in bones]; m = {b: i for i, b in enumerate(allb)}
 WW = np.zeros((len(V), len(allb))); WW[:len(P), :len(bones)] = W2; q = W2[keepL]
 for i, b in enumerate(left): WW[len(P):, m[b]] += q[:, i]
 for i, b in enumerate(left):   # points on the midline share both sides
     if b != bones[i]: s = WW[:len(P), i] * on / 2; WW[:len(P), i] -= s; WW[:len(P), m[b]] += s
 top = np.argsort(-WW, axis=1)[:, :4]; tw = np.take_along_axis(WW, top, 1); tw /= tw.sum(1)[:, None]; tb8 = np.floor(tw * 255).astype(int); tb8[:, 0] += 255 - tb8.sum(1); Fat = np.r_[fat, fat[keepL]]
-def region(b): return 'head' if b in ('skull',) or b.startswith('vert.C') else 'ul' + b[-1] if re.match(r'(humerus|ulna|radius|scaphoid|lunate|triq|pisi|trap|capi|hama|mc|ph|scapula|clavicle)', b) else 'll' + b[-1] if re.match(r'(femur|tibia|fibula|patella|talus|calc|navi|cub|cun|mt|toe)', b) else 'trunk'
-rn = ['head', 'trunk', 'ulR', 'ulL', 'llR', 'llL']; RW = np.zeros((len(V), 6)); [np.add.at(RW, (slice(None), rn.index(region(b))), WW[:, i]) for i, b in enumerate(allb)]; tr = RW[Fc].sum(1).argmax(1); o = np.argsort(tr, kind='stable'); Fc, tr = Fc[o], tr[o]
+o = np.argsort(tr, kind='stable'); Fc, tr = Fc[o], tr[o]
 o0, s = V.min(0), np.ptp(V, 0).max() / 65535; Q = np.round((V - o0) / s).astype(np.int64); dq = np.diff(Q, axis=0, prepend=0).astype('<u2').T.tobytes(); fi = Fc.ravel(); blob = dq + b'\0' * (-len(dq) % 4) + np.diff(fi, prepend=0).astype('<i4').tobytes() + top.astype('u1').tobytes() + tb8.astype('u1').tobytes() + np.clip(Fat * 255, 0, 255).astype('u1').tobytes()
 z = zlib.compressobj(9, zlib.DEFLATED, -15); c = z.compress(blob) + z.flush(); mats = {s['id']: s['tags'][0][4] for s in raw}
 head = {'nv': len(V), 'ni': len(fi), 'b': [round(float(x), 6) for x in o0], 's': float(s), 'bones': allb, 'rest': [[round(x, 6) for x in mats[b]] for b in allb], 'parts': [[n, int((tr < i).sum() * 3), int((tr == i).sum() * 3)] for i, n in enumerate(rn)]}

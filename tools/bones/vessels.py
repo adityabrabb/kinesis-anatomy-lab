@@ -238,21 +238,24 @@ def vessel(key, e):
     for i in e.get('b', '').split():
         B_ += get(i)
     hollow = bool(e.get('t')) and not e.get('solid'); step = .0016
-    M_ = [(*even(P, R, step if R.max() < .004 else .003), g) for P, R, g in M_]; Vs, Fs, Ls, Lk, Fr, n0 = [], [], [], [], [], 0; W = []; kept = [q[:2] for q in M_]
-    def emit(P, R, hollow, lock=None):   # sweep it; lock: (frame, share) of a bone at each point, the rest follows the paths
+    M_ = [(*even(P, R, step if R.max() < .004 else .003), g) for P, R, g in M_]; Vs, Fs, Ls, Lk, n0 = [], [], [], [], 0; W = []; kept = [q[:2] for q in M_]
+    ride = []   # for each kept line, how much every joint frame carries each of its points; what is missing from 1 follows the paths
+    def on(n, name): S = np.zeros((n, len(NAMES))); S[:, NAMES.index(name)] = 1; return S
+    def emit(P, R, hollow, lock=None):   # sweep it; lock: it moves with one bone, so longer rings will do
         k = cut(P, R, far=.009 if lock is None else .014); v, f, l = tube(P[k], R[k], hollow and R.max() > .0013); return v, f, l
-    def add(v, f, l, fr, sh):
-        nonlocal n0; Vs.append(v); Fs.append(f + n0); Ls.append(l); Fr.append(fr); Lk.append(sh); n0 += len(v)
+    def add(v, f, l, S):
+        nonlocal n0; Vs.append(v); Fs.append(f + n0); Ls.append(l); Lk.append(S); n0 += len(v)
     for P, R, g in M_:
         A, bends = wire(P, g); L = arc(P)[-1]
-        if not bends: v, f, l = emit(P, R, hollow); add(v, f, l, np.full(len(v), NAMES.index(A[0][0])), np.ones(len(v))); continue
+        if not bends: v, f, l = emit(P, R, hollow); add(v, f, l, on(len(v), A[0][0])); ride.append(on(len(P), A[0][0])); continue
+        ride.append(np.zeros((len(P), len(NAMES))))
         # a long line gets a path of its own for each half, cut where it lies along one bone
         cuts = [0, len(P) - 1]; s = arc(P)
         while max(np.diff(s[cuts])) > .42:
             g = int(np.diff(s[cuts]).argmax()); lo, hi = s[cuts[g]], s[cuts[g + 1]]; inner = [k for (n1, k), (n2, k2) in zip(A[1:-1], A[2:-1]) if n1 == n2 and lo + .1 < s[k] < hi - .1] or [k for n1, k in A[1:-1] if lo + .08 < s[k] < hi - .08]
             if not inner: break
             cuts.insert(g + 1, min(inner, key=lambda k: abs(s[k] - (lo + hi) / 2)))
-        for a, b in zip(cuts, cuts[1:]): an = [(n, k) for n, k in A if a <= k <= b]; W.append([(n, P[k]) for n, k in an]); v, f, l = emit(P[a:b + 1], R[a:b + 1], hollow); add(v, f, l, np.zeros(len(v), int), np.zeros(len(v)))
+        for a, b in zip(cuts, cuts[1:]): an = [(n, k) for n, k in A if a <= k <= b]; W.append([(n, P[k]) for n, k in an]); v, f, l = emit(P[a:b + 1], R[a:b + 1], hollow); add(v, f, l, np.zeros((len(v), len(NAMES))))
     todo = sorted(B_, key=lambda q: -arc(q[0])[-1]); own = []
     for _ in range(4):   # branches start on what they leave, main lines first
         rest = []
@@ -265,19 +268,24 @@ def vessel(key, e):
                 if hit and e0[0][1] > 1e-5: P = np.vstack([e0[0][0], P]); R = np.r_[R[0], R]
                 if e1[0][1] < .004 and hit and arc(P)[-1] > .02: P = np.vstack([P, e1[0][0]]); R = np.r_[R, R[-1]]   # an arch: it ends on another one
                 if arc(P)[-1] < .003: continue
-                P, R = even(P, R, .0012); kept.append((P, R)); own.append((P, R, hit, g))
+                P, R = even(P, R, .0012); kept.append((P, R)); own.append((P, R, e0 if hit else None, g))
             else: rest.append((P, R, g))
         todo = rest
     pieces_ = []
-    for P, R, hit, g in own:
+    for P, R, root_, g in own:
         A, bends = wire(P, g)
-        if bends and arc(P)[-1] > .02: pieces_.append((P, R, A)); continue
-        n = max(set(x for x, _ in A), key=lambda x: sum(y == x for y, _ in A)); F, clear, w = lead(P[::4], g); n = NAMES[w.sum(0).argmax()]; v, f, l = emit(P, R, False, 1); ramp = SK(l / min(.03, .6 * arc(P)[-1])) if hit and W else np.ones(len(v)); add(v, f, l, np.full(len(v), NAMES.index(n)), ramp)
-    def pack(Vs, Fs, Ls, Fr, Lk, W):
-        v, f, l, fr, sh = np.vstack(Vs), np.vstack(Fs), np.concatenate(Ls), np.concatenate(Fr), np.concatenate(Lk); used = sorted(set(fr[sh > .004].tolist())); names = [NAMES[u] for u in used] or ['thorax']; names += names[:1] * (3 - len(names)); top = np.zeros((len(v), 3), int); top[:, 0] = [used.index(x) if x in used else 0 for x in fr]; tw = np.zeros((len(v), 3)); tw[:, 0] = sh
+        if bends and arc(P)[-1] > .02: pieces_.append((P, R, A)); ride.append(np.vstack([on(1, A[int(np.abs(np.array([k for _, k in A]) - i).argmin())][0]) for i in range(len(P))])); continue
+        n = max(set(x for x, _ in A), key=lambda x: sum(y == x for y, _ in A)); F, clear, w = lead(P[::4], g); n = NAMES[w.sum(0).argmax()]; v, f, l = emit(P, R, False, 1)
+        def shares(x):   # it leaves its parent with whatever carries the parent there, and is on its own bone 3 cm on
+            if not root_: return on(len(x), n)
+            t = SK(x / min(.03, .6 * arc(P)[-1]))[:, None]; q = ride[root_[1]]; return t * on(len(x), n) + (1 - t) * q[min(int(round(root_[0][2])), len(q) - 1)]
+        add(v, f, l, shares(l)); ride.append(shares(arc(P)))
+    def pack(Vs, Fs, Ls, Lk, W):
+        v, f, l, S = np.vstack(Vs), np.vstack(Fs), np.concatenate(Ls), np.vstack(Lk); used = np.where(S.max(0) > .004)[0]; names = [NAMES[u] for u in used] or ['thorax']; names += names[:1] * (3 - len(names))
+        U = np.zeros((len(v), len(names))); U[:, :len(used)] = S[:, used]; top = np.argsort(-U, axis=1, kind='stable')[:, :3]; tw = np.take_along_axis(U, top, 1); tw *= (S.sum(1) / np.maximum(tw.sum(1), 1e-9))[:, None]
         pk.add(key, v, f, np.zeros((len(v), 2)), l, np.zeros(len(v)), np.zeros(len(v)), names, top, tw, W or None, who); return len(f)
-    tris = pack(Vs, Fs, Ls, Fr, Lk, W) if Vs else 0
-    for P, R, A in pieces_: v, f, l = emit(P, R, False); tris += pack([v], [f], [l], [np.zeros(len(v), int)], [np.zeros(len(v))], [[(n, P[k]) for n, k in A]])
+    tris = pack(Vs, Fs, Ls, Lk, W) if Vs else 0
+    for P, R, A in pieces_: v, f, l = emit(P, R, False); tris += pack([v], [f], [l], [np.zeros((len(v), len(NAMES)))], [[(n, P[k]) for n, k in A]])
     report.append((key, 'who', who, 'main', len(M_), 'branches', len(own), 'bending', len(pieces_), 'paths', [' '.join(p[0] for p in w) for w in W], 'triangles', tris))
 import bpy
 def decimate(v, f, n):

@@ -582,27 +582,40 @@ function startSection(o = {}) {
 }
 // The cut faces. Every structure on the cut gets a flat face: its outline there, filled. Seen from the cut the face shows its back, which the
 // tissue shader paints as cut tissue. Where scanned shapes overlap, the finer structure lies on top. Around a limb the skin's face stands for
-// the fat; it lies deeper, which leaves the muscles in relief and the vessels open. An outline that is not closed is left out.
+// the fat; it lies deeper, which leaves the muscles in relief and the vessels open. An outline that is not closed is left out, but for the
+// skin of a limb: it ends where the trunk begins, and straight lines close it there.
 const FACES = new THREE.Group(), FACE_DEPTH = { artery: 0.0001, vein: 0.0001, nerve: 0.0001, bone: 0.0003, muscle: 0.0005, skin: 0.003 }; let FACES_DIRTY = false; scene.add(FACES);
-function outlines(mesh, n, w) {   // closed outlines of a mesh on the plane n.p = w, in world space
-  const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index?.array, N = P.length / 3, M = mesh.matrixWorld.elements, loops = []; if (!I) return loops;
-  const D = new Float32Array(N), at = i => V().fromArray(P, i * 3).applyMatrix4(mesh.matrixWorld), key = (i, j) => Math.min(i, j) * N + Math.max(i, j), next = new Map();
+function outlines(mesh, n, w, sheet) {   // outlines of a mesh on the plane n.p = w, in world space; sheet: open ones are joined, each end to the nearest start, by straight lines
+  const P = mesh.geometry.attributes.position.array, I = mesh.geometry.index?.array, N = P.length / 3, M = mesh.matrixWorld.elements, loops = [], open = []; if (!I) return loops;
+  const D = new Float32Array(N), key = (i, j) => Math.min(i, j) * N + Math.max(i, j), from = [], to = [], near = new Map();
+  const at = e => { const i = Math.floor(e / N), j = e % N; return V().fromArray(P, i * 3).lerp(V().fromArray(P, j * 3), D[i] / (D[i] - D[j])).applyMatrix4(mesh.matrixWorld); };
   const a = n.x * M[0] + n.y * M[1] + n.z * M[2], b = n.x * M[4] + n.y * M[5] + n.z * M[6], c = n.x * M[8] + n.y * M[9] + n.z * M[10], d = n.x * M[12] + n.y * M[13] + n.z * M[14] - w;
   for (let i = 0; i < N; i++) D[i] = a * P[i * 3] + b * P[i * 3 + 1] + c * P[i * 3 + 2] + d;
   for (let t = 0; t < I.length; t += 3) {   // a triangle on the plane links the edge where the outline enters it to the edge where it leaves
     const i = I[t], j = I[t + 1], k = I[t + 2], x = D[i] > 0, y = D[j] > 0, z = D[k] > 0; if (x === y && y === z) continue;
-    next.set(x && !y ? key(i, j) : y && !z ? key(j, k) : key(k, i), !x && y ? key(i, j) : !y && z ? key(j, k) : key(k, i));
+    from.push(x && !y ? key(i, j) : y && !z ? key(j, k) : key(k, i)); to.push(!x && y ? key(i, j) : !y && z ? key(j, k) : key(k, i));
+    for (const e of [from.at(-1), to.at(-1)]) near.has(e) ? near.get(e).push(from.length - 1) : near.set(e, [from.length - 1]);
   }
-  while (next.size) {
-    const start = next.keys().next().value, loop = []; let e = start;
-    while (next.has(e)) { const i = Math.floor(e / N), j = e % N; loop.push(at(i).lerp(at(j), D[i] / (D[i] - D[j]))); const q = next.get(e); next.delete(e); e = q; }
-    if (e === start && loop.length > 2) loops.push(loop);
+  const ends = sheet ? [...near].filter(([, l]) => l.length === 1).map(([e]) => e) : [], used = new Uint8Array(from.length);
+  for (const start of [...ends, ...near.keys()]) {   // followed link by link, whichever way each triangle faces; the outline runs the way most of them do
+    const loop = []; let e = start, way = 0;
+    for (let l; (l = near.get(e).find(l => !used[l])) !== undefined;) { used[l] = 1; loop.push(at(e)); const ahead = from[l] === e; way += ahead ? 1 : -1; e = ahead ? to[l] : from[l]; }
+    if (e !== start) loop.push(at(e));
+    if (loop.length > 2) (e === start ? loops : open).push(way < 0 ? loop.reverse() : loop);
+  }
+  while (sheet && open.length) {
+    const loop = open.pop();
+    for (;;) {
+      const end = loop.at(-1), next = open.reduce((a, l) => (l[0].distanceTo(end) < a[0].distanceTo(end) ? l : a), loop); if (next === loop) break;
+      loop.push(...next); open.splice(open.indexOf(next), 1);
+    }
+    loops.push(loop);
   }
   return loops;
 }
 function cutFace(mesh, n, w, around) {   // the outlines filled, less the holes in them (the inside of a vessel); around: only the outline about this point
   const turn = new THREE.Quaternion().setFromUnitVectors(n, V(0, 0, 1)), pts = [], ix = [];
-  const loops = outlines(mesh, n, w).map(world => { const flat = world.map(p => { const q = p.clone().applyQuaternion(turn); return new THREE.Vector2(q.x, q.y); }); return { world, flat, area: THREE.ShapeUtils.area(flat), holes: [] }; });
+  const loops = outlines(mesh, n, w, !!around).map(world => { const flat = world.map(p => { const q = p.clone().applyQuaternion(turn); return new THREE.Vector2(q.x, q.y); }); return { world, flat, area: THREE.ShapeUtils.area(flat), holes: [] }; });
   const within = (p, L) => { let r = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) if (L[i].y > p.y !== L[j].y > p.y && p.x < (L[j].x - L[i].x) * (p.y - L[i].y) / (L[j].y - L[i].y) + L[i].x) r = !r; return r; };
   const out = Math.sign(loops.reduce((a, l) => (Math.abs(l.area) > Math.abs(a) ? l.area : a), 0)), outer = loops.filter(l => l.area * out > 0);   // holes run the other way round than the largest outline
   for (const l of loops) { if (l.area * out < 0) outer.find(o => within(l.flat[0], o.flat))?.holes.push(l); if (l.area * out > 0 === l.area < 0) { l.flat.reverse(); l.world.reverse(); } }
@@ -1562,14 +1575,36 @@ function renderScene(w, h) {
   if (shell && !covered) aoPass.compute(renderer);   // it would take a cut face for the bottom of a hole and darken it
   renderer.setRenderTarget(null); renderer.setViewport(0, 0, w, h); renderer.clear();
   if (!shell) camera.layers.enable(1);
+  const whole = shell && !covered && SKIN_ST.meshes.every(m => m.userData.hem || m.material.visible);
+  if (whole) outlineOnly();
   renderer.render(scene, camera);
   if (shell && !covered) aoPass.blendToScreen(renderer);
+  if (whole) { renderer.state.buffers.stencil.setLocked(false); renderer.state.buffers.stencil.setTest(false); scene.background = OUTLINE.bg; floor.visible = OUTLINE.floor; }
   if (shell) {   // the skin alone: nothing below it is even looked at, but for eyes that belong to it
     const bg = scene.background; scene.background = null; tissueRoot.visible = false; body.visible = SHELL.eyes[0].layers.isEnabled(1);
     renderer.clearDepth(); camera.layers.set(1); renderer.render(scene, camera);
     scene.background = bg; tissueRoot.visible = body.visible = true;
   }
   camera.layers.set(0); renderer.render(overlays, camera);
+}
+// In a deep bend a muscle can swell past the skin. While the whole skin shows, the tissue is therefore drawn only inside its outline:
+// first the backdrop, then the outline into the stencil, which every draw after this has to pass.
+const OUTLINE = { fill: new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, colorWrite: false, depthTest: false, depthWrite: false }), bg: null, floor: true };
+function outlineOnly() {
+  const st = renderer.state.buffers.stencil, gl = renderer.getContext();
+  tissueRoot.visible = body.visible = false; renderer.render(scene, camera);
+  OUTLINE.bg = scene.background; OUTLINE.floor = floor.visible; scene.background = null; floor.visible = false;
+  st.setTest(true); st.setMask(0xff); st.setFunc(gl.ALWAYS, 1, 0xff); st.setOp(gl.REPLACE, gl.REPLACE, gl.REPLACE); st.setLocked(true);
+  camera.layers.set(1); scene.overrideMaterial = OUTLINE.fill; renderer.render(scene, camera); scene.overrideMaterial = null; camera.layers.set(0);
+  st.setLocked(false); st.setFunc(gl.EQUAL, 1, 0xff); st.setOp(gl.KEEP, gl.KEEP, gl.KEEP); st.setLocked(true);
+  tissueRoot.visible = body.visible = true;
+}
+// The browser paints a panel when it first opens, which would hold up that glide. So both open for a moment while the page still loads, too faint to be seen.
+async function firstPaint() {
+  const open = on => { app.classList.toggle('panel-closed', !on); app.classList.toggle('drawer-open', on); for (const p of [$('#panel'), $('#drawer')]) p.style.opacity = on ? 0.01 : ''; };
+  open(true);
+  for (let i = 0; i < 4; i++) await new Promise(done => { requestAnimationFrame(done); setTimeout(done, 100); });   // a page in the background gets no frames
+  open(false);
 }
 async function boot() {
   await stage(0.92, 'Setting the joints');
@@ -1619,8 +1654,9 @@ async function boot() {
   await stage(0.97, 'Lighting the scene');
   await SHADERS_READY;
   compileTissue(THREE.FrontSide, true); compileTissue(THREE.DoubleSide, false);   // for the first click and the first cut
-  $('#loading').hidden = true;
   requestAnimationFrame(frame);
+  await firstPaint();
+  $('#loading').hidden = true;
 }
 try { await boot(); } catch (err) {
   console.error(err);

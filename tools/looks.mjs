@@ -19,7 +19,7 @@ const b = await Browser.launch({ width: w, height: h, extraArgs: ['--force_high_
 const p = await b.newPage({ width: w, height: h });
 await p.goto('file:///' + root + 'kinesis-anatomy-lab.html', { settleMs: 500 });
 for (let i = 0; i < 120 && !(await p.eval(`!!window.__kinesis && document.getElementById('loading').hidden`)); i++) { if (p.consoleErrors.length) { console.log('did not start:', p.consoleErrors); await b.close(); process.exit(1); } await sleep(500); }   // up to a minute on a busy machine
-await p.eval(`document.querySelector('#hudToggle')?.click()`);
+await p.eval(`document.head.insertAdjacentHTML('beforeend', '<style>#app * { visibility: hidden !important } #gl { visibility: visible !important; position: fixed !important; inset: 0 !important }</style>')`);   // the body alone, without the interface
 for (const s of spec) {
   const r = await p.eval(`(() => { const k = window.__kinesis, T = k.THREE_V;
     k.API.layers(${L[s.mode] || L.muscle});

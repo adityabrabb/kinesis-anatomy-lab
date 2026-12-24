@@ -39,7 +39,7 @@ function insideBone(st) {   // spongy bone and marrow, made when a cut is opened
 // ─── 2.1 Renderer, scene, camera, controls ────────────────────────────────
 const canvas = document.getElementById('gl');
 const viewportEl = document.getElementById('viewport');
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, stencil: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -173,7 +173,7 @@ const TISSUE = {
   brow:    { color: 0x6b4a34, cap: 0x6b4a34, rough: 0.95 },
   skin:    { color: 0xe2a98a, cap: 0xefd27c, rough: 0.6, rim: 0.45, rimColor: 0xffc9ad, surf: 3, sheen: 0.7 },
 };
-const SHADER_KEY = 'kinesis-tissue-8';
+const SHADER_KEY = 'kinesis-tissue-9';
 function tissueMaterial(t) {
   // standard PBR (a clearcoat layer doubled the shading cost); wet tissue gets a lower roughness instead
   const m = new THREE.MeshStandardMaterial({
@@ -194,10 +194,11 @@ function tissueMaterial(t) {
     sh.uniforms.uFib = { value: t.fib || 0.002 };
     m.userData.shader = sh;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uSurf, uCapOn;\nvarying vec3 vWPos;\nattribute vec4 fib;\nattribute vec3 fibU, fibV, rest;\nvarying vec4 vFib;\nvarying vec3 vFibU, vFibV, vRest;')
+      .replace('#include <common>', '#include <common>\nuniform float uSurf, uCapOn; uniform vec4 uCut;\nvarying vec3 vWPos;\nattribute vec4 fib;\nattribute vec3 fibU, fibV, rest;\nvarying vec4 vFib;\nvarying vec3 vFibU, vFibV, vRest;')
       .replace('#include <project_vertex>', `#include <project_vertex>\nvWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvFib = fib; vFibU = fibU; vFibV = fibV; vRest = rest;
-if (uSurf > 2.5 && uCapOn > 0.5 && dot(transformedNormal, mvPosition.xyz) < 0.0) {   // in a cut the skin facing the viewer counts as 30 mm nearer, so no muscle breaks through it
-  vec4 near = projectionMatrix * vec4(mvPosition.xyz * (1.0 - 0.03 / length(mvPosition.xyz)), 1.0); gl_Position.z = near.z / near.w * gl_Position.w;
+if (uSurf > 2.5 && uCapOn > 0.5 && dot(transformedNormal, mvPosition.xyz) < 0.0) {   // in a cut the skin facing the viewer counts as 30 mm nearer, so no muscle breaks through it; but never as nearer than the cut
+  float toCut = dot(uCut.xyz, normalize(cameraPosition - vWPos)), nearer = toCut < 0.0 ? clamp((dot(uCut.xyz, vWPos) + uCut.w - 0.004) / -toCut, 0.0, 0.03) : 0.03;
+  vec4 near = projectionMatrix * vec4(mvPosition.xyz * (1.0 - nearer / length(mvPosition.xyz)), 1.0); gl_Position.z = near.z / near.w * gl_Position.w;
 }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>
@@ -237,7 +238,7 @@ float kCell(vec3 p) {
 }`)
       .replace('#include <clipping_planes_fragment>', `
 #ifdef DOUBLE_SIDED
-if (uCapOn > 0.5 && dot(uCut.xyz, vWPos) + uCut.w < 0.0 && vFib.w > -5.0) discard;   // the half that was cut away; the cut faces are marked with -9
+if (uCapOn > 0.5 && dot(uCut.xyz, vWPos) + uCut.w < (uSurf > 2.5 ? 0.0024 : 0.0) && vFib.w > -5.0) discard;   // the half that was cut away, skin down to its deeper face; the cut faces are marked with -9
 #endif`)
       .replace('#include <color_fragment>', `#include <color_fragment>
 // surface micro-detail: a height field, kept as its slope on screen (kG, metres per pixel), and albedo shading that follows it
