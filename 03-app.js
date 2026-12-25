@@ -311,7 +311,7 @@ const OV = {
 };
 OV.fulcrum.renderOrder = 1001;
 // A room paints the backdrop, and the lines over the model in what stands out against it.
-const TINTS = { look: ['#ff9cc6', '#0c0c14', '#1d35e0', '#e8340c'], move: ['#cdeb2f', '#0c0c14', '#1d35e0', '#e8340c'], learn: ['#1d35e0', '#ffffff', '#9fd8ff', '#ff8a4d'] };   // backdrop, lines, load, effort
+const TINTS = { look: ['#ff9cc6', '#0c0c14', '#1d35e0', '#e8340c'], move: ['#cdeb2f', '#0c0c14', '#1d35e0', '#e8340c'], learn: ['#3a0f2b', '#ffe6d0', '#9fd8ff', '#ff8a4d'] };   // backdrop, lines, load, effort
 function paintRoom(room) {
   const [ground, line, load, effort] = TINTS[room];
   scene.background.set(ground);
@@ -468,14 +468,15 @@ function targetFor(st, mesh) {
   if (!LAYER_ON[st.layer] && !st.also?.some(l => LAYER_ON[l])) return { o: 0 };   // the eyes show with more than one layer
   if (st.info?.cover && NAV.level < 3 && st.id !== NAV.sel) return { o: 0 };
   if (mesh.userData.hem && NAV.level < 3) return { o: 0 };
+  const ghost = ROOM === 'learn' ? 2 : 1;   // on the dark ground what is see-through needs more body
   const L = NAV.level, base = st.kind === 'skin' ? SKIN_OPACITY : 1, inReg = regionMatch(mesh, st, NAV.region);
   const solid = base > 0.12;   // a fainter skin lets clicks through
   if (L === 0) return { o: base, pick: solid };
-  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05), pick: inReg && solid };
+  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05 * ghost), pick: inReg && solid };
   if (L === 2) {
     if (st.id === NAV.sel) return { o: st.kind === 'skin' ? Math.max(0.85, base) : 1, pick: true, sel: true };
-    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(5 / NAV.adj.size, 0.06, 0.2), wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
-    return { o: inReg ? Math.min(base, 0.04) : 0, pick: false };
+    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(5 / NAV.adj.size, 0.06, 0.2) * ghost, wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
+    return { o: inReg ? Math.min(base, 0.04 * ghost) : 0, pick: false };
   }
   if (st.id === NAV.sel) return { o: 1, pick: true, sel: true };
   const near = inReg || NAV.adj.has(st.id);
@@ -844,7 +845,7 @@ const gScene = new THREE.Scene(), gCam = new THREE.PerspectiveCamera(32, 1, 0.1,
 {
   const mkSprite = (txt, dir, big) => {
     const c = document.createElement('canvas'); c.width = 128; c.height = 64; const x = c.getContext('2d');
-    x.font = `700 ${big ? 42 : 34}px "Familjen Grotesk", system-ui, sans-serif`; x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 64, 32);
+    x.font = `700 ${big ? 42 : 34}px "Bricolage Grotesque", system-ui, sans-serif`; x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(txt, 64, 32);
     const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true })); sp.scale.set(big ? 0.84 : 0.72, big ? 0.42 : 0.36, 1); gScene.add(sp);
     gLabels.push({ sp, dir });
