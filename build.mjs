@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 const dir = dirname(fileURLToPath(import.meta.url)), dist = join(dir, 'dist');
-const js = ['00-bones.js', '00-skin.js', '00-soft.js', '00-tubes.js', '01-kb.js', '02-engine.js', '03-app.js'].map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
+const js = ['00-bones.js', '00-lab.js', '00-skin.js', '00-soft.js', '00-tubes.js', '01-kb.js', '02-engine.js', '03-app.js'].map(f => readFileSync(join(dir, f), 'utf8')).join('\n');
 const doors = ['look', 'move', 'learn'].map(k => ({ k, bytes: readFileSync(join(dir, 'doors', k + '.webp')) }));
 const page = (script, src) => doors.reduce((html, d) => html.replace(`@@${d.k}@@`, src(d)), readFileSync(join(dir, 'shell.html'), 'utf8')).replace('/*@@JS@@*/', () => script);
 writeFileSync(join(dir, 'bundle.mjs'), js);

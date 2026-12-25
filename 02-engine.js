@@ -51,7 +51,7 @@ const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.62;
-scene.background = new THREE.Color();   // the colour of the room, see paintRoom()
+scene.background = new THREE.Color('#8fa3a8');   // seen only from under the floor of the lab
 const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 60);
 camera.position.set(1.05, 1.32, 3.7);
 scene.add(camera);
@@ -74,9 +74,13 @@ const rimLight = new THREE.DirectionalLight(0xffffff, 0.85); rimLight.position.s
 
 const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labels') });
 
-// floor: a soft contact shadow under the feet
-const floor = new THREE.Group(); floor.position.y = -0.001; scene.add(floor);
+// The lab: a 360 degree picture (tools/lab.py) wrapped round the body, its lower half laid flat as the floor.
+// On the floor a soft contact shadow under the feet.
+const floor = new THREE.Group(), LAB_EYE = 1.4, LAB_RADIUS = 8; floor.position.y = -0.001; scene.add(floor);
 {
+  const map = await new THREE.TextureLoader().loadAsync(LAB_IMAGE); map.colorSpace = THREE.SRGBColorSpace;
+  const lab = new GroundedSkybox(map, LAB_EYE, LAB_RADIUS, 64); lab.position.y = LAB_EYE; lab.rotation.y = Math.PI / 2; lab.renderOrder = -2;   // the middle of the picture is the wall behind the body
+  Object.assign(lab.material, { depthTest: false, toneMapped: false }); floor.add(lab);
   const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
   const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
   g.addColorStop(0, 'rgba(0,0,0,0.75)'); g.addColorStop(0.4, 'rgba(0,0,0,0.42)'); g.addColorStop(1, 'rgba(0,0,0,0)');

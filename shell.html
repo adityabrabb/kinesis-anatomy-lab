@@ -91,7 +91,6 @@ a { color: inherit; }
 #tooltip b { display: block; font-size: 18px; }
 
 #side { position: absolute; z-index: 3; inset: 0 auto 0 0; width: var(--side); padding-top: 78px; background: var(--bg); }   /* above it stands Back */
-#side::after { content: ""; position: absolute; inset: 0 -36px 0 100%; width: 36px; background: linear-gradient(90deg, var(--bg), transparent); pointer-events: none; }
 #sideBody { container-type: inline-size; height: 100%; overflow: hidden auto; overscroll-behavior: contain; padding: 6px 20px 32px 40px; scrollbar-width: thin; scrollbar-color: var(--ink) transparent; }
 #back { position: absolute; z-index: 4; left: 40px; top: 26px; height: 40px; max-width: calc(var(--side) - 60px); display: flex; align-items: center; gap: 10px; padding: 0 16px 1px 13px; background: var(--ink); color: var(--bg); font-weight: 700; }
 #back span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -118,7 +117,7 @@ a { color: inherit; }
 #tool-look .search { margin-top: 18px; }
 #qres:not(:empty) { margin-top: 10px; }
 #qres:has(button) + #regions { display: none; }
-#layers { position: absolute; z-index: 3; right: 22px; bottom: 24px; width: 176px; }
+#layers { position: absolute; z-index: 3; right: 0; bottom: 0; width: 212px; padding: 14px 18px 18px; background: var(--bg); }
 #layersBtn { display: none; }
 #layers h2 { font-size: 17px; margin-bottom: 4px; }
 .layer { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px; font-size: 19px; font-weight: 700; }
@@ -250,7 +249,7 @@ input[type=range]::-moz-range-thumb { box-sizing: border-box; width: var(--thumb
   .list button:hover .nm, .layer:hover .lbl { text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 4px; }
   :is(.seg, .tabs) button:not([aria-pressed="true"], [aria-selected="true"]):hover { border-color: color-mix(in srgb, currentColor 35%, transparent); }
 }
-@media (max-width: 1100px) { #layers { right: 14px; bottom: 16px; width: 142px; } .layer { font-size: 17px; } #sideBody { padding-left: 28px; } #back { left: 28px; } }
+@media (max-width: 1100px) { #layers { width: 172px; padding: 12px 14px 14px; } .layer { font-size: 17px; } #sideBody { padding-left: 28px; } #back { left: 28px; } }
 @media (max-height: 640px) {   /* a phone on its side, a low window */
   #side { padding-top: 58px; } #sideBody { padding: 4px 16px 20px 24px; } #back { left: 24px; top: 12px; } .room h1 { margin-bottom: 10px; }
   .door .tag { left: 14px; bottom: 14px; padding: 8px 12px 9px; } .layer { min-height: 28px; font-size: 16px; } .layer .sw { width: 18px; height: 18px; } #layers .linkbtn { margin-top: 2px; }
@@ -275,7 +274,6 @@ input[type=range]::-moz-range-thumb { box-sizing: border-box; width: var(--thumb
   #app[data-room] #stage { inset: 0 0 var(--foot); width: auto; }
   #side { inset: auto 0 0; width: auto; padding-top: 0; max-height: 52%; display: flex; border-top: 4px solid var(--ink); }
   #side.tall { max-height: none; top: 62px; }
-  #side::after { display: none; }
   #sideBody { container-type: normal; height: auto; flex: 1; min-width: 0; padding: 14px 18px 18px; }
   #side:not(.tall) .more { display: none; }
   #back { left: 14px; top: 12px; height: 42px; max-width: 62vw; }
@@ -289,7 +287,8 @@ input[type=range]::-moz-range-thumb { box-sizing: border-box; width: var(--thumb
   .d-actions .btn { flex: 1 1 auto; justify-content: center; padding-inline: 8px; font-size: 16px; }
   .d-more { display: inline-flex; }
   #tool-look .search { margin-top: 10px; }
-  #layers { inset: 66px 14px auto auto; width: auto; }
+  #stage::before { content: ""; position: absolute; z-index: 2; inset: 0 0 auto; height: 66px; background: var(--bg); border-bottom: 4px solid var(--ink); }   /* behind Back and the name of the room */
+  #layers { inset: 78px 14px auto auto; width: auto; padding: 0; background: none; }
   #layersBtn { display: flex; margin-left: auto; min-height: 40px; background: var(--bg); }
   #layers h2 { display: none; }
   #layerList { margin-top: 6px; padding: 8px 14px 14px; border: 3px solid var(--ink); background: var(--bg); width: 210px; }

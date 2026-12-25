@@ -23,7 +23,7 @@ This writes `kinesis-anatomy-lab.html` (one file that opens from disk) and `dist
 
 | File | Holds |
 | --- | --- |
-| `00-*.js` | The scanned shapes, written by `tools/bones/` in Blender |
+| `00-*.js` | The scanned shapes, written by `tools/bones/` in Blender, and the lab round the body (`tools/lab.py`, then `tools/lab_pack.py`) |
 | `01-kb.js` | Anatomy facts, muscle paths, joints, lessons |
 | `02-engine.js` | Renderer, tissue shader, rig, soft tissue, skin |
 | `03-app.js` | Poses, mechanics, navigation, interface |

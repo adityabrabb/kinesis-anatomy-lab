@@ -310,11 +310,9 @@ const OV = {
   jplane: new THREE.Mesh(new THREE.CircleGeometry(1, 48), ovMat(0xffffff, 0.06)),
 };
 OV.fulcrum.renderOrder = 1001;
-// A room paints the backdrop, and the lines over the model in what stands out against it.
-const TINTS = { look: ['#ff9cc6', '#0c0c14', '#1d35e0', '#e8340c'], move: ['#cdeb2f', '#0c0c14', '#1d35e0', '#e8340c'], learn: ['#3a0f2b', '#ffe6d0', '#9fd8ff', '#ff8a4d'] };   // backdrop, lines, load, effort
-function paintRoom(room) {
-  const [ground, line, load, effort] = TINTS[room];
-  scene.background.set(ground);
+// The lines over the model, in what stands out against the lab.
+function paintLines() {
+  const line = '#0c0c14', load = '#1d35e0', effort = '#e8340c';
   for (const k of ['fulcrum', 'rvec', 'romFan', 'romArc', 'romEdge', 'romNeedle']) OV[k].material.color.set(line);
   for (const m of [OV.armL, ...OV.loads.flatMap(a => [a.shaft, a.head])]) m.material.color.set(load);
   for (const m of [OV.armE, ...[OV.effort, OV.effort2].flatMap(a => [a.shaft, a.head])]) m.material.color.set(effort);
@@ -468,15 +466,14 @@ function targetFor(st, mesh) {
   if (!LAYER_ON[st.layer] && !st.also?.some(l => LAYER_ON[l])) return { o: 0 };   // the eyes show with more than one layer
   if (st.info?.cover && NAV.level < 3 && st.id !== NAV.sel) return { o: 0 };
   if (mesh.userData.hem && NAV.level < 3) return { o: 0 };
-  const ghost = ROOM === 'learn' ? 2 : 1;   // on the dark ground what is see-through needs more body
   const L = NAV.level, base = st.kind === 'skin' ? SKIN_OPACITY : 1, inReg = regionMatch(mesh, st, NAV.region);
   const solid = base > 0.12;   // a fainter skin lets clicks through
   if (L === 0) return { o: base, pick: solid };
-  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.05 * ghost), pick: inReg && solid };
+  if (L === 1) return { o: inReg ? base : (st.kind === 'skin' ? 0 : 0.08), pick: inReg && solid };
   if (L === 2) {
     if (st.id === NAV.sel) return { o: st.kind === 'skin' ? Math.max(0.85, base) : 1, pick: true, sel: true };
-    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(5 / NAV.adj.size, 0.06, 0.2) * ghost, wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
-    return { o: inReg ? Math.min(base, 0.04 * ghost) : 0, pick: false };
+    if (NAV.adj.has(st.id)) return { o: OPTS.wire ? 0.3 : clamp(8 / NAV.adj.size, 0.1, 0.32), wire: OPTS.wire, pick: true };   // many neighbours: each fainter, or they add up to a veil
+    return { o: inReg ? Math.min(base, 0.07) : 0, pick: false };
   }
   if (st.id === NAV.sel) return { o: 1, pick: true, sel: true };
   const near = inReg || NAV.adj.has(st.id);
@@ -821,7 +818,7 @@ function glide(dt) {
 // ─── 3.6 Material animation (fade, ghost, highlight) ─────────────────────
 function animateMaterials(dt) {   // true while anything still fades
   const k = 1 - Math.exp(-dt * 9), ground = floor.userData.shadow, shown = NAV.level ? 0 : 1; let busy = Math.abs(shown - ground.opacity) > 0.003;
-  ground.opacity = busy ? ground.opacity + (shown - ground.opacity) * k : shown; floor.visible = ground.opacity > 0;
+  ground.opacity = busy ? ground.opacity + (shown - ground.opacity) * k : shown; ground.visible = ground.opacity > 0;
   for (const st of STRUCT.values()) for (const mat of st.mats) {
     const ud = mat.userData;
     if (ud.cur !== ud.target) busy = true;
@@ -877,7 +874,7 @@ const hudEl = $('#hud'), sideEl = $('#side'), layersEl = $('#layers'), app = $('
 const INSET = { L: 0, T: 0, R: 0, B: 0, tL: 0, tT: 0, tR: 0, tB: 0 };
 function targetInsets() {
   const { h } = vpSize();
-  if (isPhone()) return { L: 0, T: 64, R: 0, B: Math.min(sideEl.offsetHeight + 8, h * 0.72 - 64) };   // some of the height always stays free
+  if (isPhone()) return { L: 0, T: 72, R: 0, B: Math.min(sideEl.offsetHeight + 8, h * 0.72 - 64) };   // some of the height always stays free
   return { L: sideEl.offsetWidth + 16, T: 20, R: layersEl.offsetWidth, B: 20 };
 }
 function frameH(h, T, B) { return h + Math.abs(B - T); }   // projection height that centres the band between T and B (or width, between L and R)
@@ -930,7 +927,7 @@ PHONE.addEventListener('change', () => { TALL = false; syncChrome(); });
 const labOpen = () => !hudEl.classList.contains('collapsed');
 function showRoom(room) {
   ROOM = app.dataset.room = room; $('#stage').inert = false; VIA = TALL = DETAILS = false;
-  LESSON.on = false; LAYERS_OPEN(false); $('#sideBody').scrollTop = 0; if (room) paintRoom(room);
+  LESSON.on = false; LAYERS_OPEN(false); $('#sideBody').scrollTop = 0;
 }
 function openRoom(room) {   // through its door, always to its first screen
   const held = document.activeElement?.closest('.door, #side, #back');
@@ -1689,7 +1686,7 @@ async function rehearse() {
   }
 }
 async function boot() {
-  await stage(0.92, 'Setting the joints');
+  paintLines(); await stage(0.92, 'Setting the joints');
   for (const st of STRUCT.values()) for (const m of st.meshes) PICKABLES.push(m);
   scene.traverse(o => {   // index every anatomical mesh: id, metadata, bounding box
     if (o.isMesh && o.userData.sid) {
@@ -1726,7 +1723,7 @@ async function boot() {
   for (const m of STRUCT.get('skin').meshes) { m.layers.set(1); if (m.userData.region === 'head') SHELL.face = m.material; }
   SHELL.eyes = ['R', 'L'].flatMap(k => STRUCT.get('eyeball.' + k).meshes);
   scene.traverse(o => { if (o.isLight) o.layers.enableAll(); });   // lights must reach every pass
-  paintRoom(app.dataset.room || 'look'); renderLayers(); renderLook(); renderLearn(); renderHUD(); setHudCollapsed(true);
+  renderLayers(); renderLook(); renderLearn(); renderHUD(); setHudCollapsed(true);
   applyVisibility(); resize();
   const b = bodyBox(); const sph = b.getBoundingSphere(new THREE.Sphere());
   controls.target.copy(sph.center); camera.position.copy(sph.center).add(V(...BODY_VIEW).normalize().multiplyScalar(4.2));
