@@ -51,15 +51,7 @@ const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
 scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.62;
-// studio backdrop: a soft pool of light behind the specimen, falling off to near-black
-{
-  const c = document.createElement('canvas'); c.width = c.height = 512; const x = c.getContext('2d');
-  const g = x.createRadialGradient(256, 210, 10, 256, 260, 380);
-  g.addColorStop(0, '#2c3138'); g.addColorStop(0.45, '#171a1f'); g.addColorStop(1, '#0b0d10');
-  x.fillStyle = g; x.fillRect(0, 0, 512, 512);
-  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; scene.background = t;
-}
-
+scene.background = new THREE.Color();   // the colour of the room, see paintRoom()
 const camera = new THREE.PerspectiveCamera(30, 1, 0.01, 60);
 camera.position.set(1.05, 1.32, 3.7);
 scene.add(camera);
@@ -82,9 +74,8 @@ const rimLight = new THREE.DirectionalLight(0xffffff, 0.85); rimLight.position.s
 
 const labelRenderer = new CSS2DRenderer({ element: document.getElementById('labels') });
 
-// floor: polar grid (a measuring stage, 10 cm rings) and a soft contact shadow under the feet
-const floor = new THREE.PolarGridHelper(1.2, 12, 12, 64, 0x30353c, 0x20242a);
-floor.material.transparent = true; floor.position.y = -0.001; scene.add(floor);
+// floor: a soft contact shadow under the feet
+const floor = new THREE.Group(); floor.position.y = -0.001; scene.add(floor);
 {
   const c = document.createElement('canvas'); c.width = c.height = 256; const x = c.getContext('2d');
   const g = x.createRadialGradient(128, 128, 0, 128, 128, 128);
@@ -308,7 +299,7 @@ function compileTissue(side, transparent) {
   for (const t of [TISSUE.bone, TISSUE.muscle]) { const m = tissueMaterial(t); m.side = side; m.transparent = transparent; g.add(new THREE.Mesh(new THREE.BufferGeometry(), m)); }
   return renderer.compileAsync(g, camera, scene);
 }
-const SHADERS_READY = Promise.all([compileTissue(THREE.FrontSide, false), compileTissue(THREE.DoubleSide, true)]);   // the driver works on them while the body is built
+const SHADERS_READY = Promise.all([THREE.FrontSide, THREE.DoubleSide].flatMap(side => [compileTissue(side, false), compileTissue(side, true)]));   // the driver works on them while the body is built
 
 // ─── 2.3 Geometry kit ─────────────────────────────────────────────────────
 function ell(rx, ry, rz, c, seg = 14) { const g = new THREE.SphereGeometry(1, seg, Math.max(8, Math.round(seg * 0.7))); g.scale(rx, ry, rz); g.translate(c.x, c.y, c.z); return g; }

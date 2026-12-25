@@ -2175,7 +2175,7 @@ const LESSONS = [
     { t: 'Arm overhead', b: '<p>With the arm raised, gravity now <b>bends</b> the elbow, so the extensor must hold it. Triceps pulls on the olecranon, which sits <b>behind</b> the joint axis.</p><p>Effort – fulcrum – load: a <span class="term" data-term="Class 1 lever">Class 1 lever</span>, like a see-saw.</p>',
       run: () => { API.select('triceps.R', { frame: false }); API.pose('R', 'shoulder', { flex: 170, abd: 8 }); API.pose('R', 'elbow', { flex: 100 }); API.joint('elbow', 'R', { dof: 'flex', effort: 'triceps', load: 5 }); API.view([-1, 0.3, 0.35], [-0.2, 1.62, 0], 0.66, 0.6); },
       live: () => API.liveLine() },
-    { t: 'Antagonists take turns', b: '<p>Look at the table under <b>How it works</b>: biceps, brachialis and brachioradialis now point the wrong way, so they are relaxed. The flexors and the extensor are <span class="term" data-term="Antagonist">antagonists</span>.</p>',
+    { t: 'Antagonists take turns', b: '<p>Biceps, brachialis and brachioradialis now pull the wrong way, so they are relaxed: see the table under <b>How it works</b> in <b>Read more</b>. The flexors and the extensor are <span class="term" data-term="Antagonist">antagonists</span>.</p>',
       run: () => { API.tab('mech'); }, live: () => API.liveLine() },
   ] },
   { id: 'tiptoe', title: 'Standing on tiptoe', blurb: 'The foot works like a wheelbarrow, yet the Achilles tendon pulls hard.', steps: [
@@ -2227,7 +2227,7 @@ const LESSONS = [
       run: () => { API.section({ orient: 'axial', offset: 0.42 }); API.tab('micro'); } },
   ] },
   { id: 'sarc', title: 'Inside a muscle', blurb: 'From the biceps down to the sarcomere: actin and myosin, linked to the elbow angle.', steps: [
-    { t: 'Muscle → fascicle → fibre → sarcomere', b: '<p>The cut face shows fascicles. Each fibre is one long cell packed with myofibrils, built from repeating <span class="term" data-term="Sarcomere">sarcomeres</span>. The <b>Up close</b> tab draws one live from this muscle\'s length.</p>',
+    { t: 'Muscle → fascicle → fibre → sarcomere', b: '<p>The cut face shows fascicles. Each fibre is one long cell packed with myofibrils, built from repeating <span class="term" data-term="Sarcomere">sarcomeres</span>. In <b>Read more</b>, <b>Up close</b> draws one live from this muscle\'s length.</p>',
       run: () => { API.select('biceps.R', { frame: false }); API.joint('elbow', 'R', { dof: 'flex', effort: 'biceps', load: 2 }); API.pose('R', 'elbow', { flex: 20 }); API.section({ orient: 'perp', offset: 0 }); API.tab('micro'); },
       live: () => API.liveFL('biceps.R') },
     { t: 'Shorten it', b: '<p>Flex the elbow and the biceps shortens: actin slides over myosin, so the light bands (I-band, H-zone) shrink and the dark A-band stays the same. Too much overlap or too little lowers the force (<span class="term" data-term="Force–length relationship">force–length</span>).</p>',

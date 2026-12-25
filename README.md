@@ -4,10 +4,11 @@ A human body you can take apart in the browser: click a part to look closer, cut
 
 **Live:** https://kinesis-anatomy-lab.vercel.app
 
-- **Layers:** skin, skeleton, muscles, nerves, arteries and veins
-- **Look closer:** body → region → part, and **See inside** cuts it open, with muscle bundles, compact bone, marrow and fat on the cut face
-- **Move a joint:** sliders bend any joint and tell how hard its muscles pull; **Show the numbers** adds the lever class, the moment arms and the torque balance τ = r·F·sin θ, worked out live from the muscle paths
-- **Guided lessons:** levers, tiptoe, text neck, lifting, single-leg stance, the brachial plexus, the thigh in cross-section, the sarcomere
+The start screen has three doors. The other two stay at the edge, and one button at the top left says where it leads back to.
+
+- **LOOK:** body → region → part, by a click or by name. **See inside** cuts a part open, with muscle bundles, compact bone, marrow and fat on the cut face. Layers show or hide the skin, skeleton, muscles, nerves, arteries and veins
+- **MOVE:** sliders bend any joint and tell how hard its muscles pull. **Show the numbers** adds the lever class, the moment arms and the torque balance τ = r·F·sin θ, worked out live from the muscle paths
+- **LEARN:** ten lessons with one Next button: levers, tiptoe, text neck, lifting, single-leg stance, the brachial plexus, the thigh in cross-section, the sarcomere
 - **Keyboard:** Tab to the model, arrow keys turn it, + and − zoom, Esc goes back, / searches
 
 The bones, skin, muscles, vessels, heart and brain are real scanned anatomy, fitted to one moving skeleton. The nerves are drawn by hand from textbook courses. It is a teaching model, not a tool for clinical decisions.
@@ -27,6 +28,7 @@ This writes `kinesis-anatomy-lab.html` (one file that opens from disk) and `dist
 | `02-engine.js` | Renderer, tissue shader, rig, soft tissue, skin |
 | `03-app.js` | Poses, mechanics, navigation, interface |
 | `shell.html` | Markup and styles |
+| `doors/` | The three pictures on the start screen, rendered from the model |
 
 `node test.mjs [WIDTHxHEIGHT]` drives the built page in headless Chrome; `node tools/stretch.mjs` checks how far the tissue stretches when joints move.
 
